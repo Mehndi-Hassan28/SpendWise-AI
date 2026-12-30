@@ -321,7 +321,7 @@ def test_dispose_engine_is_safe_when_no_engine_exists() -> None:
 
 
 def test_alembic_config_and_script_directory_are_valid() -> None:
-    """Alembic config must load cleanly without hardcoded credentials or fake migrations."""
+    """Alembic config must load cleanly without hardcoded credentials and expose initial revision."""
     backend_root = Path(__file__).resolve().parents[1]
     ini_path = backend_root / "alembic.ini"
     assert ini_path.exists()
@@ -330,4 +330,7 @@ def test_alembic_config_and_script_directory_are_valid() -> None:
     assert not (alembic_cfg.get_main_option("sqlalchemy.url") or "").strip()
 
     scripts = ScriptDirectory.from_config(alembic_cfg)
-    assert list(scripts.walk_revisions()) == []
+    revisions = list(scripts.walk_revisions())
+    assert len(revisions) == 1
+    assert revisions[0].revision == "c585e17233a6"
+    assert revisions[0].down_revision is None
