@@ -14,8 +14,8 @@ This roadmap records the project phases in the existing `docs/roadmap.md`, curre
 | M2 — Data layer and synthetic dataset | Partial | M2.1–M2.6 are complete: seven-table ORM schema, initial Alembic migration, M2.4 deterministic synthetic generator (`PR #8`), M2.5 idempotent PostgreSQL seed CLI (`PR #10`), and M2.6 live PostgreSQL 16 integrity/reproducibility verification (`134` default + `5` live PG16 tests passing). Remaining M2 gap: domain CRUD HTTP API for brands/creators/campaigns/snapshots. See [M2 final report](reports/phase-2/M2_FINAL_REPORT.md). |
 | M3.1–M3.7 — ML performance and risk | Complete, preliminary | Phase 3 final report documents all seven milestones and tests. The model uses a small synthetic dataset; see [Phase 3 reports](reports/phase-3/README.md). |
 | M4.1–M4.6 — Intelligent budget optimization | Complete, preliminary | Phase 4 final report documents schemas, OR-Tools engine, allocation, scenarios, comparison, APIs, and full test verification; predictions and source data remain synthetic/preliminary. See [Phase 4 reports](reports/phase-4/README.md). |
-| M5 — Agent orchestration | Not implemented | Agent UI requirements and fixtures describe mock responses. No backend LangGraph orchestration module or API was found. |
-| M6 — Decision workbench | Partial | Frontend screens and a browser testing report exist. The frontend data remains illustrative/mock; backend workflow integration is not verified. |
+| M5.1–M5.7 — Agent orchestration | Complete | The LangGraph workflow, M3 prediction/risk and M4 allocation connections, grounded recommendations, mock-first adapter, and unsupported-claim tests are present. See the [Phase 5 workflow design](reports/phase-5/LANGGRAPH_WORKFLOW_DESIGN.md). |
+| M6 — Decision workbench | Partial | Frontend workbench and testing reports are present. The UI data remains illustrative/mock and backend workflow integration is not verified. See the [Phase 6 reports](reports/phase-6/FRONTEND_WORKBENCH_REPORT.md). |
 | M7 — Hardening and demo readiness | Pending | No M7 final verification report or complete end-to-end demo readiness evidence was found. |
 
 No M1.3 milestone was identified in the current README or original roadmap, so this document does not assign it a status.
@@ -35,3 +35,6 @@ Phase 4 has a final verification report (`PR #9`), and M2.1–M2.6 are complete 
 - [M2 final report](reports/phase-2/M2_FINAL_REPORT.md)
 - [Phase 3 report index](reports/phase-3/README.md)
 - [Phase 4 report index](reports/phase-4/README.md)
+- [Phase 5 workflow design](reports/phase-5/LANGGRAPH_WORKFLOW_DESIGN.md)
+- [Phase 6 frontend workbench report](reports/phase-6/FRONTEND_WORKBENCH_REPORT.md)
+- [Phase 6 frontend testing report](reports/phase-6/FINAL_TESTING_REPORT.md)

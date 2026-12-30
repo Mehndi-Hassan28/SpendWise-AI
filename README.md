@@ -2,7 +2,7 @@
 
 An AI-powered **creator investment intelligence platform** designed to help brands evaluate creators, predict campaign performance, assess risks, and optimize influencer marketing budgets using machine learning, deterministic mathematical optimization, and grounded AI agents.
 
-> **Current Position:** Phase 4 (M4.1–M4.6) is implemented and verified. The M3.3 model and current optimization workflow use synthetic data and preliminary predictions; Phase 5 agent orchestration has not been implemented.
+> **Current Position:** Phase 5 (M5.1–M5.7) agent orchestration is implemented. Phase 3–4 predictions and optimization remain preliminary and synthetic; the frontend workbench is partial and uses illustrative data.
 
 ---
 
@@ -54,9 +54,11 @@ SpendWise-AI/
 ├── .gitignore            # Repo hygiene rules
 ├── docker-compose.yml    # Local Compose stack (db, migrate, backend)
 ├── README.md             # Project overview and local setup guide
-├── docs/                 # Architecture, roadmap, and milestone reports
+├── docs/                 # Architecture, setup, requirements, roadmap, and reports
 │   ├── architecture/     # System architecture and ADRs
-│   ├── reports/          # Phase 3 and Phase 4 reports
+│   ├── requirements/     # Frontend and optimization requirements
+│   ├── setup/            # Installation and Docker instructions
+│   ├── reports/          # Phase 3–6 milestone reports
 │   └── development-roadmap.md
 ├── backend/              # FastAPI + Python 3.12 modular monolith
 │   ├── Dockerfile        # Multi-stage python:3.12-slim non-root image
@@ -80,6 +82,13 @@ SpendWise-AI/
 - [Phase 3 final report](docs/reports/phase-3/PHASE_3_FINAL_REPORT.md)
 - [Phase 4 reports](docs/reports/phase-4/README.md) — M4.1–M4.6 optimization reports.
 - [Phase 4 final report](docs/reports/phase-4/PHASE_4_FINAL_REPORT.md)
+- [Phase 5 LangGraph workflow design](docs/reports/phase-5/LANGGRAPH_WORKFLOW_DESIGN.md) — M5.1–M5.7 workflow, grounded recommendations, and mock-first explanation adapter.
+- [Phase 6 frontend workbench report](docs/reports/phase-6/FRONTEND_WORKBENCH_REPORT.md)
+- [Phase 6 frontend testing report](docs/reports/phase-6/FINAL_TESTING_REPORT.md)
+- [Docker setup](docs/setup/DOCKER_SETUP.md)
+- [Frontend data requirements](docs/requirements/FRONTEND_DATA_REQUIREMENTS.md)
+- [Optimization UI requirements](docs/requirements/OPTIMIZATION_UI_REQUIREMENTS.md)
+- [AI agent UI requirements](docs/requirements/AI_AGENT_UI_REQUIREMENTS.md)
 
 ---
 
@@ -202,7 +211,7 @@ pytest -v
 | M2 — Data Layer & Calibrated Synthetic Dataset | Partial; domain schema/migration and synthetic fixture exist, while CRUD API completion is not documented |
 | M3.1–M3.7 — ML Performance & Risk Engine | Complete; preliminary and synthetic (see Phase 3 report) |
 | M4.1–M4.6 — Intelligent Budget Optimization | Complete; preliminary predictions and synthetic data (see Phase 4 report) |
-| M5 — LangGraph Agent Orchestration | Not implemented; current agent UI examples are mock responses |
+| M5.1–M5.7 — LangGraph Agent Orchestration | Complete; deterministic workflow and provider-independent mock adapter (see Phase 5 design report) |
 | M6 — Next.js Decision Workbench UI | Partial; screens and frontend checks are documented, backend workflow integration is not verified |
 | M7 — Hardening, Testing & Demo Readiness | Pending; no M7 final verification report found |
 
