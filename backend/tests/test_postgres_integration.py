@@ -534,3 +534,149 @@ def test_reproducibility_across_fresh_database_rebuild(
 
     assert counts_a == counts_b
     assert digests_a == digests_b
+
+
+def test_campaign_delete_concurrent_participation_safety(
+    pg_url: str,
+    pg_engine: Engine,
+) -> None:
+    """Verify delete_campaign's FOR UPDATE lock prevents cascade-deleting a concurrent participation."""
+    from datetime import date
+    from decimal import Decimal
+    from app.api.v1.campaigns import delete_campaign
+    from app.core.errors import ConflictError
+
+    _reset_schema(pg_url)
+    settings = _make_pg_settings(pg_url)
+    lock_acquired = threading.Event()
+    release_holder = threading.Event()
+    delete_finished = threading.Event()
+
+    with Session(pg_engine) as session:
+        brand = Brand(
+            name="Race Brand",
+            slug="race-brand",
+            industry="beauty",
+            primary_region="US",
+            brand_safety_tier="standard",
+            currency="USD",
+            is_synthetic=False,
+            data_source="manual",
+            seed_version=None,
+        )
+        creator = Creator(
+            external_key="crt-race",
+            display_name="Race Creator",
+            primary_category="beauty",
+            country_code="US",
+            primary_language="en",
+            is_synthetic=False,
+            data_source="manual",
+            seed_version=None,
+        )
+        session.add_all([brand, creator])
+        session.flush()
+        profile = CreatorPlatformProfile(
+            creator_id=creator.id,
+            platform="instagram",
+            handle="race_creator",
+            niche="beauty",
+            tier="micro",
+            estimated_fee_usd=Decimal("1000.00"),
+            currency="USD",
+            is_synthetic=False,
+            data_source="manual",
+            seed_version=None,
+        )
+        campaign = Campaign(
+            brand_id=brand.id,
+            external_key="cmp-race-001",
+            name="Race Campaign",
+            objective="awareness",
+            status="draft",
+            target_category="beauty",
+            target_region="US",
+            budget_usd=Decimal("5000.00"),
+            risk_ceiling=Decimal("0.3500"),
+            currency="USD",
+            start_date=date(2026, 12, 1),
+            end_date=date(2026, 12, 15),
+            is_synthetic=False,
+            data_source="manual",
+            seed_version=None,
+        )
+        session.add_all([profile, campaign])
+        session.commit()
+        campaign_id = campaign.id
+        creator_id = creator.id
+        profile_id = profile.id
+
+    def _insert_and_hold() -> None:
+        holder_engine = create_engine_from_settings(settings)
+        try:
+            with Session(holder_engine) as holder_session:
+                holder_session.add(
+                    CampaignParticipation(
+                        campaign_id=campaign_id,
+                        creator_id=creator_id,
+                        profile_id=profile_id,
+                        baseline_snapshot_id=None,
+                        status="shortlisted",
+                        agreed_fee_usd=Decimal("1000.00"),
+                        deliverables_count=1,
+                        content_format="reel",
+                        is_exclusive=False,
+                        currency="USD",
+                        is_synthetic=False,
+                        data_source="manual",
+                        seed_version=None,
+                    )
+                )
+                holder_session.flush()
+                lock_acquired.set()
+                release_holder.wait(timeout=15.0)
+                holder_session.commit()
+        finally:
+            dispose_engine(holder_engine)
+
+    def _attempt_delete() -> Exception | None:
+        deleter_engine = create_engine_from_settings(settings)
+        try:
+            with Session(deleter_engine) as deleter_session:
+                try:
+                    delete_campaign(campaign_id=campaign_id, db=deleter_session)
+                    return None
+                except ConflictError as exc:
+                    return exc
+        finally:
+            delete_finished.set()
+            dispose_engine(deleter_engine)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        holder_future = pool.submit(_insert_and_hold)
+        delete_future = None
+        try:
+            assert lock_acquired.wait(timeout=10.0)
+            delete_future = pool.submit(_attempt_delete)
+            # Wait briefly to confirm delete_campaign is blocked on the row lock.
+            saw_blocked = not delete_finished.wait(timeout=0.5)
+            assert saw_blocked is True, "delete_campaign should block behind concurrent participation insert."
+        finally:
+            release_holder.set()
+
+        holder_future.result(timeout=10.0)
+        assert delete_future is not None
+        result_exc = delete_future.result(timeout=20.0)
+
+    assert isinstance(result_exc, ConflictError)
+    with Session(pg_engine) as session:
+        assert session.get(Campaign, campaign_id) is not None
+        part_count = int(
+            session.scalar(
+                select(func.count())
+                .select_from(CampaignParticipation)
+                .where(CampaignParticipation.campaign_id == campaign_id)
+            )
+            or 0
+        )
+        assert part_count == 1
