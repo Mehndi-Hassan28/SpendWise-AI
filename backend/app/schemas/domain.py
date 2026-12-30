@@ -2,8 +2,9 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import Decimal
+import math
 import re
 from typing import Any, Literal
 from uuid import UUID
@@ -20,7 +21,19 @@ ProfileSortBy = Literal["platform", "handle", "estimated_fee_usd", "created_at",
 CampaignObjectiveLiteral = Literal["awareness", "traffic", "conversions", "launch"]
 CampaignStatusLiteral = Literal["draft", "planned", "active", "completed", "cancelled"]
 CampaignSortBy = Literal["start_date", "name", "budget_usd", "created_at", "id"]
+ParticipationStatusLiteral = Literal[
+    "shortlisted", "contracted", "completed", "cancelled", "rejected"
+]
+ContentFormatLiteral = Literal["reel", "short", "video", "story", "post", "stream"]
+MeasurementWindowLiteral = Literal["7d", "14d", "30d", "final"]
+AttributionModelLiteral = Literal["click_through", "view_through", "click_and_view"]
+SnapshotSortBy = Literal["captured_at", "followers_count", "engagement_rate", "id"]
+ParticipationSortBy = Literal["agreed_fee_usd", "created_at", "id"]
+ResultSortBy = Literal["measured_at", "impressions", "conversions", "attributed_revenue_usd", "id"]
 SortOrder = Literal["asc", "desc"]
+
+_PG_INT32_MAX = 2_147_483_647
+_PG_BIGINT_MAX = 9_223_372_036_854_775_807
 
 _SLUG_PATTERN = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 _COUNTRY_CODE_PATTERN = re.compile(r"^[A-Z]{2}$")
@@ -588,3 +601,307 @@ class CampaignResponse(BaseModel):
     seed_version: str | None
     created_at: datetime
     updated_at: datetime
+
+
+# ------------------------------------------------------------------------------
+# CreatorMetricSnapshot, CampaignParticipation & CampaignResult Schemas (M2.7 Stage 3)
+# ------------------------------------------------------------------------------
+
+
+def _require_utc_datetime(value: datetime) -> datetime:
+    if value.tzinfo is None or value.utcoffset() is None:
+        raise ValueError("Timestamp must include a timezone offset (e.g. 'Z' or '+00:00').")
+    return value.astimezone(timezone.utc)
+
+
+def _normalize_response_utc(value: datetime) -> datetime:
+    """Ensure serialized ORM datetimes are always timezone-aware UTC."""
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _validate_jsonb_value(value: Any, path: str = "audience_summary") -> None:
+    """Recursively reject values PostgreSQL JSONB refuses (NaN/Infinity/NUL chars)."""
+    if isinstance(value, str):
+        if "\x00" in value:
+            raise ValueError(f"{path} cannot contain NUL (\\u0000) characters.")
+    elif isinstance(value, float):
+        if not math.isfinite(value):
+            raise ValueError(f"{path} cannot contain non-finite numbers (NaN or Infinity).")
+    elif isinstance(value, Decimal):
+        if not value.is_finite():
+            raise ValueError(f"{path} cannot contain non-finite numbers (NaN or Infinity).")
+    elif isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                raise ValueError(f"{path} keys must be strings.")
+            if "\x00" in key:
+                raise ValueError(f"{path} keys cannot contain NUL (\\u0000) characters.")
+            _validate_jsonb_value(item, f"{path}.{key}")
+    elif isinstance(value, (list, tuple)):
+        for idx, item in enumerate(value):
+            _validate_jsonb_value(item, f"{path}[{idx}]")
+
+
+class MetricSnapshotCreate(BaseModel):
+    """Append-only payload for recording a point-in-time profile metric snapshot."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
+
+    captured_at: datetime
+    followers_count: int = Field(..., ge=0, le=_PG_BIGINT_MAX)
+    follower_growth_rate_30d: Decimal | None = Field(
+        default=None,
+        max_digits=8,
+        decimal_places=4,
+        description="Optional 30-day follower growth rate as a decimal string (e.g. '0.0520').",
+    )
+    avg_views: int = Field(..., ge=0, le=_PG_BIGINT_MAX)
+    avg_likes: int = Field(..., ge=0, le=_PG_BIGINT_MAX)
+    avg_comments: int = Field(..., ge=0, le=_PG_BIGINT_MAX)
+    avg_shares: int = Field(default=0, ge=0, le=_PG_BIGINT_MAX)
+    engagement_rate: Decimal = Field(
+        ...,
+        ge=0,
+        le=1,
+        max_digits=6,
+        decimal_places=4,
+        description="Engagement rate in [0, 1] as a decimal string (e.g. '0.0421').",
+    )
+    posts_last_30d: int = Field(..., ge=0, le=_PG_INT32_MAX)
+    engagement_volatility: Decimal | None = Field(
+        default=None,
+        ge=0,
+        le=1,
+        max_digits=6,
+        decimal_places=4,
+        description="Optional engagement volatility in [0, 1] as a decimal string.",
+    )
+    audience_authenticity_score: Decimal | None = Field(
+        default=None,
+        ge=0,
+        le=1,
+        max_digits=6,
+        decimal_places=4,
+        description="Optional authenticity score in [0, 1] as a decimal string.",
+    )
+    suspicious_spike_flag: bool = Field(default=False)
+    audience_summary: dict[str, Any] | None = Field(default=None)
+
+    @field_validator("captured_at", mode="after")
+    @classmethod
+    def _check_captured_at(cls, value: datetime) -> datetime:
+        return _require_utc_datetime(value)
+
+    @field_validator("audience_summary", mode="after")
+    @classmethod
+    def _check_audience_summary(cls, value: dict[str, Any] | None) -> dict[str, Any] | None:
+        if value is not None:
+            _validate_jsonb_value(value)
+        return value
+
+
+class MetricSnapshotResponse(BaseModel):
+    """Serialized append-only CreatorMetricSnapshot representation (no updated_at)."""
+
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+    id: UUID
+    profile_id: UUID
+    captured_at: datetime
+    followers_count: int
+    follower_growth_rate_30d: Decimal | None
+    avg_views: int
+    avg_likes: int
+    avg_comments: int
+    avg_shares: int
+    engagement_rate: Decimal
+    posts_last_30d: int
+    engagement_volatility: Decimal | None
+    audience_authenticity_score: Decimal | None
+    suspicious_spike_flag: bool
+    audience_summary: dict[str, Any] | None
+    is_synthetic: bool
+    data_source: DataSourceLiteral
+    seed_version: str | None
+    created_at: datetime
+
+    @field_validator("captured_at", "created_at", mode="after")
+    @classmethod
+    def _normalize_timestamps_utc(cls, value: datetime) -> datetime:
+        return _normalize_response_utc(value)
+
+
+class ParticipationCreate(BaseModel):
+    """Payload for linking an active creator (via an active profile) to a campaign."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
+
+    creator_id: UUID
+    profile_id: UUID
+    baseline_snapshot_id: UUID | None = Field(default=None)
+    status: ParticipationStatusLiteral = Field(default="shortlisted")
+    agreed_fee_usd: Decimal = Field(
+        ...,
+        gt=0,
+        max_digits=14,
+        decimal_places=2,
+        description="Agreed fee in USD, passed as a decimal string (e.g. '2500.00').",
+    )
+    deliverables_count: int = Field(..., ge=1, le=_PG_INT32_MAX)
+    content_format: ContentFormatLiteral
+    is_exclusive: bool = Field(default=False)
+    currency: Literal["USD"] = Field(default="USD")
+
+
+class ParticipationUpdate(BaseModel):
+    """Partial update payload for participation terms/status (FK identity forbidden)."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
+
+    status: ParticipationStatusLiteral | None = Field(default=None)
+    agreed_fee_usd: Decimal | None = Field(
+        default=None,
+        gt=0,
+        max_digits=14,
+        decimal_places=2,
+        description="Agreed fee in USD, passed as a decimal string.",
+    )
+    deliverables_count: int | None = Field(default=None, ge=1, le=_PG_INT32_MAX)
+    content_format: ContentFormatLiteral | None = Field(default=None)
+    is_exclusive: bool | None = Field(default=None)
+    currency: Literal["USD"] | None = Field(default=None)
+
+    @model_validator(mode="after")
+    def _validate_patch_fields(self) -> "ParticipationUpdate":
+        if not self.model_fields_set:
+            raise ValueError("At least one field must be provided for update.")
+        for field_name in (
+            "status",
+            "agreed_fee_usd",
+            "deliverables_count",
+            "content_format",
+            "is_exclusive",
+            "currency",
+        ):
+            if field_name in self.model_fields_set and getattr(self, field_name) is None:
+                raise ValueError(f"{field_name} cannot be null.")
+        return self
+
+
+class ParticipationResponse(BaseModel):
+    """Serialized CampaignParticipation representation."""
+
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+    id: UUID
+    campaign_id: UUID
+    creator_id: UUID
+    profile_id: UUID
+    baseline_snapshot_id: UUID | None
+    status: ParticipationStatusLiteral
+    agreed_fee_usd: Decimal
+    deliverables_count: int
+    content_format: ContentFormatLiteral
+    is_exclusive: bool
+    currency: Literal["USD"]
+    is_synthetic: bool
+    data_source: DataSourceLiteral
+    seed_version: str | None
+    created_at: datetime
+    updated_at: datetime
+
+    @field_validator("created_at", "updated_at", mode="after")
+    @classmethod
+    def _normalize_timestamps_utc(cls, value: datetime) -> datetime:
+        return _normalize_response_utc(value)
+
+
+class CampaignResultCreate(BaseModel):
+    """Immutable outcome payload for a participation and measurement window."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
+
+    measurement_window: MeasurementWindowLiteral
+    is_final: bool
+    measured_at: datetime
+    attribution_model: AttributionModelLiteral = Field(default="click_and_view")
+    impressions: int = Field(..., ge=0, le=_PG_BIGINT_MAX)
+    reach: int = Field(..., ge=0, le=_PG_BIGINT_MAX)
+    engagements: int = Field(..., ge=0, le=_PG_BIGINT_MAX)
+    clicks: int = Field(..., ge=0, le=_PG_BIGINT_MAX)
+    click_through_conversions: int = Field(default=0, ge=0, le=_PG_INT32_MAX)
+    view_through_conversions: int = Field(default=0, ge=0, le=_PG_INT32_MAX)
+    conversions: int = Field(..., ge=0, le=_PG_INT32_MAX)
+    attributed_revenue_usd: Decimal = Field(
+        ...,
+        ge=0,
+        max_digits=14,
+        decimal_places=2,
+        description="Attributed revenue in USD, passed as a decimal string.",
+    )
+    estimated_emv_usd: Decimal | None = Field(
+        default=None,
+        ge=0,
+        max_digits=14,
+        decimal_places=2,
+        description="Optional estimated earned media value in USD as a decimal string.",
+    )
+    currency: Literal["USD"] = Field(default="USD")
+
+    @field_validator("measured_at", mode="after")
+    @classmethod
+    def _check_measured_at(cls, value: datetime) -> datetime:
+        return _require_utc_datetime(value)
+
+    @model_validator(mode="after")
+    def _validate_result_invariants(self) -> "CampaignResultCreate":
+        if self.is_final != (self.measurement_window == "final"):
+            raise ValueError("is_final must be true if and only if measurement_window is 'final'.")
+        if self.reach > self.impressions:
+            raise ValueError("reach cannot exceed impressions.")
+        if self.clicks > self.impressions:
+            raise ValueError("clicks cannot exceed impressions.")
+        if self.conversions != self.click_through_conversions + self.view_through_conversions:
+            raise ValueError(
+                "conversions must equal click_through_conversions + view_through_conversions."
+            )
+        if self.attribution_model == "click_through" and self.view_through_conversions != 0:
+            raise ValueError("view_through_conversions must be 0 when attribution_model is 'click_through'.")
+        if self.attribution_model == "view_through" and self.click_through_conversions != 0:
+            raise ValueError("click_through_conversions must be 0 when attribution_model is 'view_through'.")
+        return self
+
+
+class CampaignResultResponse(BaseModel):
+    """Serialized immutable CampaignResult representation."""
+
+    model_config = ConfigDict(from_attributes=True, extra="forbid")
+
+    id: UUID
+    participation_id: UUID
+    measurement_window: MeasurementWindowLiteral
+    is_final: bool
+    measured_at: datetime
+    attribution_model: AttributionModelLiteral
+    impressions: int
+    reach: int
+    engagements: int
+    clicks: int
+    click_through_conversions: int
+    view_through_conversions: int
+    conversions: int
+    attributed_revenue_usd: Decimal
+    estimated_emv_usd: Decimal | None
+    currency: Literal["USD"]
+    is_synthetic: bool
+    data_source: DataSourceLiteral
+    seed_version: str | None
+    created_at: datetime
+    updated_at: datetime
+
+    @field_validator("measured_at", "created_at", "updated_at", mode="after")
+    @classmethod
+    def _normalize_timestamps_utc(cls, value: datetime) -> datetime:
+        return _normalize_response_utc(value)

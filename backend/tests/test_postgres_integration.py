@@ -680,3 +680,828 @@ def test_campaign_delete_concurrent_participation_safety(
             or 0
         )
         assert part_count == 1
+
+
+def _wait_for_blocked_by_pid(
+    pg_engine: Engine,
+    *,
+    holder_pid: int,
+    relation_name: str,
+    timeout_seconds: float = 15.0,
+) -> bool:
+    """Poll pg_locks + pg_stat_activity until a waiter on relation_name blocks behind holder_pid."""
+    deadline = time.monotonic() + timeout_seconds
+    stmt = text(
+        """
+        SELECT count(*)
+        FROM pg_locks l
+        JOIN pg_stat_activity a ON a.pid = l.pid
+        WHERE a.datname = current_database()
+          AND a.pid <> pg_backend_pid()
+          AND l.granted = false
+          AND :holder_pid = ANY(pg_blocking_pids(a.pid))
+          AND EXISTS (
+              SELECT 1
+              FROM pg_locks lr
+              WHERE lr.pid = a.pid
+                AND lr.relation = to_regclass(:relation_name)
+          )
+        """
+    )
+    while time.monotonic() < deadline:
+        with pg_engine.connect() as conn:
+            blocked_count = int(
+                conn.scalar(stmt, {"holder_pid": holder_pid, "relation_name": relation_name}) or 0
+            )
+        if blocked_count > 0:
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def test_participation_delete_concurrent_result_safety(
+    pg_url: str,
+    pg_engine: Engine,
+) -> None:
+    """Verify delete_participation's FOR UPDATE lock prevents cascade-deleting a concurrent result."""
+    from datetime import date
+    from decimal import Decimal
+    from app.api.v1.participations import delete_participation
+    from app.core.errors import ConflictError
+
+    _reset_schema(pg_url)
+    settings = _make_pg_settings(pg_url)
+    lock_acquired = threading.Event()
+    release_holder = threading.Event()
+    holder_pid_box: list[int] = []
+
+    with Session(pg_engine) as session:
+        brand = Brand(
+            name="Result Race Brand",
+            slug="result-race-brand",
+            industry="beauty",
+            primary_region="US",
+            brand_safety_tier="standard",
+            currency="USD",
+            is_synthetic=False,
+            data_source="manual",
+            seed_version=None,
+        )
+        creator = Creator(
+            external_key="crt-res-race",
+            display_name="Result Race Creator",
+            primary_category="beauty",
+            country_code="US",
+            primary_language="en",
+            is_synthetic=False,
+            data_source="manual",
+            seed_version=None,
+        )
+        session.add_all([brand, creator])
+        session.flush()
+        profile = CreatorPlatformProfile(
+            creator_id=creator.id,
+            platform="instagram",
+            handle="result_race_creator",
+            niche="beauty",
+            tier="micro",
+            estimated_fee_usd=Decimal("1000.00"),
+            currency="USD",
+            is_synthetic=False,
+            data_source="manual",
+            seed_version=None,
+        )
+        campaign = Campaign(
+            brand_id=brand.id,
+            external_key="cmp-res-race-001",
+            name="Result Race Campaign",
+            objective="awareness",
+            status="active",
+            target_category="beauty",
+            target_region="US",
+            budget_usd=Decimal("5000.00"),
+            risk_ceiling=Decimal("0.3500"),
+            currency="USD",
+            start_date=date(2026, 12, 1),
+            end_date=date(2026, 12, 15),
+            is_synthetic=False,
+            data_source="manual",
+            seed_version=None,
+        )
+        session.add_all([profile, campaign])
+        session.flush()
+        participation = CampaignParticipation(
+            campaign_id=campaign.id,
+            creator_id=creator.id,
+            profile_id=profile.id,
+            baseline_snapshot_id=None,
+            status="contracted",
+            agreed_fee_usd=Decimal("1000.00"),
+            deliverables_count=1,
+            content_format="reel",
+            is_exclusive=False,
+            currency="USD",
+            is_synthetic=False,
+            data_source="manual",
+            seed_version=None,
+        )
+        session.add(participation)
+        session.commit()
+        participation_id = participation.id
+
+    def _insert_result_and_hold() -> None:
+        holder_engine = create_engine_from_settings(settings)
+        try:
+            with Session(holder_engine) as holder_session:
+                holder_pid_box.append(
+                    int(holder_session.scalar(text("SELECT pg_backend_pid()")) or 0)
+                )
+                holder_session.add(
+                    CampaignResult(
+                        participation_id=participation_id,
+                        measurement_window="7d",
+                        is_final=False,
+                        measured_at=datetime(2026, 12, 8, 0, 0, 0, tzinfo=timezone.utc),
+                        attribution_model="click_and_view",
+                        impressions=5000,
+                        reach=4000,
+                        engagements=300,
+                        clicks=50,
+                        click_through_conversions=3,
+                        view_through_conversions=2,
+                        conversions=5,
+                        attributed_revenue_usd=Decimal("450.00"),
+                        estimated_emv_usd=None,
+                        currency="USD",
+                        is_synthetic=False,
+                        data_source="manual",
+                        seed_version=None,
+                    )
+                )
+                holder_session.flush()
+                lock_acquired.set()
+                release_holder.wait(timeout=20.0)
+                holder_session.commit()
+        finally:
+            dispose_engine(holder_engine)
+
+    def _attempt_delete() -> Exception | None:
+        deleter_engine = create_engine_from_settings(settings)
+        try:
+            with Session(deleter_engine) as deleter_session:
+                try:
+                    delete_participation(participation_id=participation_id, db=deleter_session)
+                    return None
+                except ConflictError as exc:
+                    return exc
+        finally:
+            dispose_engine(deleter_engine)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        holder_future = pool.submit(_insert_result_and_hold)
+        delete_future = None
+        try:
+            assert lock_acquired.wait(timeout=10.0)
+            assert holder_pid_box and holder_pid_box[0] > 0
+            delete_future = pool.submit(_attempt_delete)
+            saw_blocked = _wait_for_blocked_by_pid(
+                pg_engine,
+                holder_pid=holder_pid_box[0],
+                relation_name="campaign_participations",
+                timeout_seconds=15.0,
+            )
+            assert saw_blocked is True, (
+                "delete_participation must block in pg_locks behind the concurrent result insert."
+            )
+        finally:
+            release_holder.set()
+
+        holder_future.result(timeout=10.0)
+        assert delete_future is not None
+        result_exc = delete_future.result(timeout=20.0)
+
+    assert isinstance(result_exc, ConflictError)
+    with Session(pg_engine) as session:
+        assert session.get(CampaignParticipation, participation_id) is not None
+        result_count = int(
+            session.scalar(
+                select(func.count())
+                .select_from(CampaignResult)
+                .where(CampaignResult.participation_id == participation_id)
+            )
+            or 0
+        )
+        assert result_count == 1
+
+
+def test_participation_create_blocks_on_concurrent_deactivation(
+    pg_url: str,
+    pg_engine: Engine,
+) -> None:
+    """Verify FOR SHARE lock prevents creating a participation while creator is deactivating."""
+    from app.api.v1.participations import create_campaign_participation
+    from app.core.errors import ConflictError
+    from app.schemas.domain import ParticipationCreate
+
+    _reset_schema(pg_url)
+    settings = _make_pg_settings(pg_url)
+    lock_acquired = threading.Event()
+    release_holder = threading.Event()
+    holder_pid_box: list[int] = []
+
+    with Session(pg_engine) as session:
+        brand = Brand(
+            name="Deact Race Brand",
+            slug="deact-race-brand",
+            industry="beauty",
+            primary_region="US",
+            brand_safety_tier="standard",
+            currency="USD",
+            is_synthetic=False,
+            data_source="manual",
+            seed_version=None,
+        )
+        creator = Creator(
+            external_key="crt-deact-race",
+            display_name="Deact Race Creator",
+            primary_category="beauty",
+            country_code="US",
+            primary_language="en",
+            is_active=True,
+            is_synthetic=False,
+            data_source="manual",
+            seed_version=None,
+        )
+        session.add_all([brand, creator])
+        session.flush()
+        profile = CreatorPlatformProfile(
+            creator_id=creator.id,
+            platform="instagram",
+            handle="deact_race_creator",
+            niche="beauty",
+            tier="micro",
+            estimated_fee_usd=Decimal("1000.00"),
+            currency="USD",
+            is_active=True,
+            is_synthetic=False,
+            data_source="manual",
+            seed_version=None,
+        )
+        campaign = Campaign(
+            brand_id=brand.id,
+            external_key="cmp-deact-race-001",
+            name="Deact Race Campaign",
+            objective="awareness",
+            status="active",
+            target_category="beauty",
+            target_region="US",
+            budget_usd=Decimal("5000.00"),
+            risk_ceiling=Decimal("0.3500"),
+            currency="USD",
+            start_date=date(2026, 12, 1),
+            end_date=date(2026, 12, 15),
+            is_synthetic=False,
+            data_source="manual",
+            seed_version=None,
+        )
+        session.add_all([profile, campaign])
+        session.commit()
+        campaign_id = campaign.id
+        creator_id = creator.id
+        profile_id = profile.id
+
+    def _deactivate_and_hold() -> None:
+        holder_engine = create_engine_from_settings(settings)
+        try:
+            with Session(holder_engine) as holder_session:
+                holder_pid_box.append(
+                    int(holder_session.scalar(text("SELECT pg_backend_pid()")) or 0)
+                )
+                row = holder_session.get(Creator, creator_id)
+                assert row is not None
+                row.is_active = False
+                holder_session.flush()
+                lock_acquired.set()
+                release_holder.wait(timeout=20.0)
+                holder_session.commit()
+        finally:
+            dispose_engine(holder_engine)
+
+    def _attempt_create() -> Exception | None:
+        worker_engine = create_engine_from_settings(settings)
+        try:
+            with Session(worker_engine) as worker_session:
+                try:
+                    create_campaign_participation(
+                        campaign_id=campaign_id,
+                        payload=ParticipationCreate(
+                            creator_id=creator_id,
+                            profile_id=profile_id,
+                            agreed_fee_usd=Decimal("1000.00"),
+                            deliverables_count=1,
+                            content_format="reel",
+                        ),
+                        db=worker_session,
+                    )
+                    return None
+                except ConflictError as exc:
+                    return exc
+        finally:
+            dispose_engine(worker_engine)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        holder_future = pool.submit(_deactivate_and_hold)
+        create_future = None
+        try:
+            assert lock_acquired.wait(timeout=10.0)
+            assert holder_pid_box and holder_pid_box[0] > 0
+            create_future = pool.submit(_attempt_create)
+            saw_blocked = _wait_for_blocked_by_pid(
+                pg_engine,
+                holder_pid=holder_pid_box[0],
+                relation_name="creators",
+                timeout_seconds=15.0,
+            )
+            assert saw_blocked is True, (
+                "create_campaign_participation must block in pg_locks behind creator deactivation."
+            )
+        finally:
+            release_holder.set()
+
+        holder_future.result(timeout=10.0)
+        assert create_future is not None
+        result_exc = create_future.result(timeout=20.0)
+
+    assert isinstance(result_exc, ConflictError)
+    with Session(pg_engine) as session:
+        count = int(
+            session.scalar(
+                select(func.count())
+                .select_from(CampaignParticipation)
+                .where(CampaignParticipation.campaign_id == campaign_id)
+            )
+            or 0
+        )
+        assert count == 0
+
+
+def test_result_create_blocks_on_concurrent_campaign_date_update(
+    pg_url: str,
+    pg_engine: Engine,
+) -> None:
+    """Verify FOR SHARE lock prevents recording a result against a stale campaign start_date."""
+    from fastapi.exceptions import RequestValidationError
+    from app.api.v1.participations import create_participation_result
+    from app.schemas.domain import CampaignResultCreate
+
+    _reset_schema(pg_url)
+    settings = _make_pg_settings(pg_url)
+    lock_acquired = threading.Event()
+    release_holder = threading.Event()
+    holder_pid_box: list[int] = []
+
+    with Session(pg_engine) as session:
+        brand = Brand(
+            name="Date Race Brand",
+            slug="date-race-brand",
+            industry="beauty",
+            primary_region="US",
+            brand_safety_tier="standard",
+            currency="USD",
+            is_synthetic=False,
+            data_source="manual",
+            seed_version=None,
+        )
+        creator = Creator(
+            external_key="crt-date-race",
+            display_name="Date Race Creator",
+            primary_category="beauty",
+            country_code="US",
+            primary_language="en",
+            is_synthetic=False,
+            data_source="manual",
+            seed_version=None,
+        )
+        session.add_all([brand, creator])
+        session.flush()
+        profile = CreatorPlatformProfile(
+            creator_id=creator.id,
+            platform="instagram",
+            handle="date_race_creator",
+            niche="beauty",
+            tier="micro",
+            estimated_fee_usd=Decimal("1000.00"),
+            currency="USD",
+            is_synthetic=False,
+            data_source="manual",
+            seed_version=None,
+        )
+        campaign = Campaign(
+            brand_id=brand.id,
+            external_key="cmp-date-race-001",
+            name="Date Race Campaign",
+            objective="awareness",
+            status="active",
+            target_category="beauty",
+            target_region="US",
+            budget_usd=Decimal("5000.00"),
+            risk_ceiling=Decimal("0.3500"),
+            currency="USD",
+            start_date=date(2026, 12, 1),
+            end_date=date(2026, 12, 31),
+            is_synthetic=False,
+            data_source="manual",
+            seed_version=None,
+        )
+        session.add_all([profile, campaign])
+        session.flush()
+        participation = CampaignParticipation(
+            campaign_id=campaign.id,
+            creator_id=creator.id,
+            profile_id=profile.id,
+            baseline_snapshot_id=None,
+            status="contracted",
+            agreed_fee_usd=Decimal("1000.00"),
+            deliverables_count=1,
+            content_format="reel",
+            is_exclusive=False,
+            currency="USD",
+            is_synthetic=False,
+            data_source="manual",
+            seed_version=None,
+        )
+        session.add(participation)
+        session.commit()
+        campaign_id = campaign.id
+        participation_id = participation.id
+
+    def _move_start_date_and_hold() -> None:
+        holder_engine = create_engine_from_settings(settings)
+        try:
+            with Session(holder_engine) as holder_session:
+                holder_pid_box.append(
+                    int(holder_session.scalar(text("SELECT pg_backend_pid()")) or 0)
+                )
+                row = holder_session.get(Campaign, campaign_id)
+                assert row is not None
+                row.start_date = date(2026, 12, 20)
+                holder_session.flush()
+                lock_acquired.set()
+                release_holder.wait(timeout=20.0)
+                holder_session.commit()
+        finally:
+            dispose_engine(holder_engine)
+
+    def _attempt_create_result() -> Exception | None:
+        worker_engine = create_engine_from_settings(settings)
+        try:
+            with Session(worker_engine) as worker_session:
+                try:
+                    create_participation_result(
+                        participation_id=participation_id,
+                        payload=CampaignResultCreate(
+                            measurement_window="7d",
+                            is_final=False,
+                            measured_at=datetime(2026, 12, 10, 0, 0, 0, tzinfo=timezone.utc),
+                            attribution_model="click_and_view",
+                            impressions=1000,
+                            reach=800,
+                            engagements=50,
+                            clicks=20,
+                            click_through_conversions=1,
+                            view_through_conversions=1,
+                            conversions=2,
+                            attributed_revenue_usd=Decimal("100.00"),
+                        ),
+                        db=worker_session,
+                    )
+                    return None
+                except RequestValidationError as exc:
+                    return exc
+        finally:
+            dispose_engine(worker_engine)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        holder_future = pool.submit(_move_start_date_and_hold)
+        create_future = None
+        try:
+            assert lock_acquired.wait(timeout=10.0)
+            assert holder_pid_box and holder_pid_box[0] > 0
+            create_future = pool.submit(_attempt_create_result)
+            saw_blocked = _wait_for_blocked_by_pid(
+                pg_engine,
+                holder_pid=holder_pid_box[0],
+                relation_name="campaigns",
+                timeout_seconds=15.0,
+            )
+            assert saw_blocked is True, (
+                "create_participation_result must block in pg_locks behind campaign date edit."
+            )
+        finally:
+            release_holder.set()
+
+        holder_future.result(timeout=10.0)
+        assert create_future is not None
+        result_exc = create_future.result(timeout=20.0)
+
+    assert isinstance(result_exc, RequestValidationError)
+    with Session(pg_engine) as session:
+        count = int(
+            session.scalar(
+                select(func.count())
+                .select_from(CampaignResult)
+                .where(CampaignResult.participation_id == participation_id)
+            )
+            or 0
+        )
+        assert count == 0
+
+
+def test_stage3_apis_live_postgres(
+    pg_url: str,
+    pg_engine: Engine,
+) -> None:
+    """Exercise Stage 3 HTTP APIs against live PostgreSQL 16 (JSONB, UTC, 204, 409/23505/23503)."""
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+    from app.db.dependencies import get_db
+    from app.main import create_app
+
+    _reset_schema(pg_url)
+    session_factory = sessionmaker(
+        bind=pg_engine,
+        class_=Session,
+        autoflush=False,
+        autocommit=False,
+        expire_on_commit=False,
+    )
+    app = create_app(
+        Settings(
+            _env_file=None,
+            app_env="test",
+            log_level="WARNING",
+            app_secret_key="test-placeholder-secret",
+        )
+    )
+
+    def _override_get_db():
+        session = session_factory()
+        try:
+            yield session
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db] = _override_get_db
+    try:
+        with session_factory() as session:
+            brand = Brand(
+                name="PG Live Brand",
+                slug="pg-live-brand",
+                industry="beauty",
+                primary_region="US",
+                brand_safety_tier="standard",
+                currency="USD",
+                is_synthetic=False,
+                data_source="manual",
+                seed_version=None,
+            )
+            creator_1 = Creator(
+                external_key="crt-pg-1",
+                display_name="PG Creator 1",
+                primary_category="beauty",
+                country_code="US",
+                primary_language="en",
+                is_synthetic=False,
+                data_source="manual",
+                seed_version=None,
+            )
+            creator_2 = Creator(
+                external_key="crt-pg-2",
+                display_name="PG Creator 2",
+                primary_category="beauty",
+                country_code="US",
+                primary_language="en",
+                is_synthetic=False,
+                data_source="manual",
+                seed_version=None,
+            )
+            session.add_all([brand, creator_1, creator_2])
+            session.flush()
+            profile_1 = CreatorPlatformProfile(
+                creator_id=creator_1.id,
+                platform="instagram",
+                handle="pg_creator_1",
+                niche="beauty",
+                tier="micro",
+                estimated_fee_usd=Decimal("1000.00"),
+                currency="USD",
+                is_synthetic=False,
+                data_source="manual",
+                seed_version=None,
+            )
+            profile_2 = CreatorPlatformProfile(
+                creator_id=creator_2.id,
+                platform="instagram",
+                handle="pg_creator_2",
+                niche="beauty",
+                tier="micro",
+                estimated_fee_usd=Decimal("1500.00"),
+                currency="USD",
+                is_synthetic=False,
+                data_source="manual",
+                seed_version=None,
+            )
+            campaign = Campaign(
+                brand_id=brand.id,
+                external_key="cmp-pg-live",
+                name="PG Live Campaign",
+                objective="conversions",
+                status="active",
+                target_category="beauty",
+                target_region="US",
+                budget_usd=Decimal("10000.00"),
+                risk_ceiling=Decimal("0.3500"),
+                currency="USD",
+                start_date=date(2026, 12, 1),
+                end_date=date(2026, 12, 31),
+                is_synthetic=False,
+                data_source="manual",
+                seed_version=None,
+            )
+            session.add_all([profile_1, profile_2, campaign])
+            session.commit()
+            ids = {
+                "campaign_id": str(campaign.id),
+                "creator_1_id": str(creator_1.id),
+                "creator_2_id": str(creator_2.id),
+                "profile_1_id": str(profile_1.id),
+                "profile_2_id": str(profile_2.id),
+            }
+
+        with TestClient(app) as client:
+            snap_payload = {
+                "captured_at": "2026-11-30T05:30:00+05:30",
+                "followers_count": 50000,
+                "avg_views": 10000,
+                "avg_likes": 1200,
+                "avg_comments": 80,
+                "avg_shares": 25,
+                "engagement_rate": "0.0261",
+                "posts_last_30d": 10,
+                "audience_summary": {"countries": {"US": 0.7}},
+            }
+            snap_resp = client.post(
+                f"/api/v1/creator-profiles/{ids['profile_1_id']}/snapshots",
+                json=snap_payload,
+            )
+            assert snap_resp.status_code == 201
+            snap_body = snap_resp.json()
+            assert snap_body["captured_at"] == "2026-11-30T00:00:00Z"
+            assert snap_body["created_at"].endswith("Z")
+            assert snap_body["audience_summary"] == {"countries": {"US": 0.7}}
+
+            # PostgreSQL unique constraint (23505) -> 409 Conflict.
+            dup_snap = client.post(
+                f"/api/v1/creator-profiles/{ids['profile_1_id']}/snapshots",
+                json={**snap_payload, "captured_at": "2026-11-30T00:00:00Z"},
+            )
+            assert dup_snap.status_code == 409
+
+            # M1 on live PG16: NaN, Infinity, -Infinity, and NUL bytes -> 422 (never 500).
+            for bad_literal in ("NaN", "Infinity", "-Infinity"):
+                raw = json.dumps({**snap_payload, "captured_at": "2026-11-29T00:00:00Z"}).replace(
+                    '{"countries": {"US": 0.7}}',
+                    f'{{"bad": {bad_literal}}}',
+                )
+                resp = client.post(
+                    f"/api/v1/creator-profiles/{ids['profile_1_id']}/snapshots",
+                    content=raw,
+                    headers={"Content-Type": "application/json"},
+                )
+                assert resp.status_code == 422
+            assert client.post(
+                f"/api/v1/creator-profiles/{ids['profile_1_id']}/snapshots",
+                json={
+                    **snap_payload,
+                    "captured_at": "2026-11-28T00:00:00Z",
+                    "audience_summary": {"bad\x00key": "ok"},
+                },
+            ).status_code == 422
+            assert client.post(
+                f"/api/v1/creator-profiles/{ids['profile_1_id']}/snapshots",
+                json={
+                    **snap_payload,
+                    "captured_at": "2026-11-28T00:00:00Z",
+                    "audience_summary": {"note": "bad\x00val"},
+                },
+            ).status_code == 422
+
+            # Create two participations (one will receive a result, one deleted cleanly).
+            part_1 = client.post(
+                f"/api/v1/campaigns/{ids['campaign_id']}/participations",
+                json={
+                    "creator_id": ids["creator_1_id"],
+                    "profile_id": ids["profile_1_id"],
+                    "baseline_snapshot_id": snap_body["id"],
+                    "agreed_fee_usd": "1000.00",
+                    "deliverables_count": 1,
+                    "content_format": "reel",
+                },
+            )
+            assert part_1.status_code == 201
+            assert part_1.json()["created_at"].endswith("Z")
+            part_1_id = part_1.json()["id"]
+
+            # Duplicate creator in same campaign (23505) -> 409.
+            assert client.post(
+                f"/api/v1/campaigns/{ids['campaign_id']}/participations",
+                json={
+                    "creator_id": ids["creator_1_id"],
+                    "profile_id": ids["profile_1_id"],
+                    "agreed_fee_usd": "1200.00",
+                    "deliverables_count": 1,
+                    "content_format": "reel",
+                },
+            ).status_code == 409
+
+            part_2 = client.post(
+                f"/api/v1/campaigns/{ids['campaign_id']}/participations",
+                json={
+                    "creator_id": ids["creator_2_id"],
+                    "profile_id": ids["profile_2_id"],
+                    "agreed_fee_usd": "1500.00",
+                    "deliverables_count": 2,
+                    "content_format": "video",
+                },
+            )
+            assert part_2.status_code == 201
+            part_2_id = part_2.json()["id"]
+
+            # Empty participation deletes cleanly on PostgreSQL (204).
+            assert client.delete(f"/api/v1/campaign-participations/{part_2_id}").status_code == 204
+            assert client.get(f"/api/v1/campaign-participations/{part_2_id}").status_code == 404
+
+            # Create result on PG16 -> exact UTC string, duplicate window -> 409, delete blocked -> 409.
+            result_payload = {
+                "measurement_window": "7d",
+                "is_final": False,
+                "measured_at": "2026-12-08T05:30:00+05:30",
+                "attribution_model": "click_and_view",
+                "impressions": 5000,
+                "reach": 4000,
+                "engagements": 300,
+                "clicks": 50,
+                "click_through_conversions": 3,
+                "view_through_conversions": 2,
+                "conversions": 5,
+                "attributed_revenue_usd": "450.00",
+            }
+            res_resp = client.post(
+                f"/api/v1/campaign-participations/{part_1_id}/results",
+                json=result_payload,
+            )
+            assert res_resp.status_code == 201
+            assert res_resp.json()["measured_at"] == "2026-12-08T00:00:00Z"
+            assert res_resp.json()["created_at"].endswith("Z")
+            assert client.post(
+                f"/api/v1/campaign-participations/{part_1_id}/results",
+                json=result_payload,
+            ).status_code == 409
+            assert client.delete(f"/api/v1/campaign-participations/{part_1_id}").status_code == 409
+
+            # Verify PostgreSQL SQLSTATE 23503 composite FK violation translates safely to 409.
+            from sqlalchemy.exc import IntegrityError
+            from app.api.v1.dependencies import translate_integrity_error
+            from app.core.errors import ConflictError
+
+            with Session(pg_engine) as raw_session:
+                raw_session.add(
+                    CampaignParticipation(
+                        campaign_id=campaign.id,
+                        creator_id=creator_2.id,
+                        profile_id=profile_1.id,  # mismatched creator_id / profile_id
+                        status="shortlisted",
+                        agreed_fee_usd=Decimal("500.00"),
+                        deliverables_count=1,
+                        content_format="post",
+                        is_exclusive=False,
+                        currency="USD",
+                        is_synthetic=False,
+                        data_source="manual",
+                        seed_version=None,
+                    )
+                )
+                with pytest.raises(IntegrityError) as exc_info:
+                    raw_session.flush()
+                raw_session.rollback()
+            mapped = translate_integrity_error(
+                exc_info.value,
+                foreign_key_message="Composite FK rejected.",
+            )
+            assert isinstance(mapped, ConflictError)
+            assert mapped.message == "Composite FK rejected."
+    finally:
+        app.dependency_overrides.clear()
