@@ -1,0 +1,94 @@
+# ==============================================================================
+# SpendWise-AI Local Infrastructure (M1.5)
+# Topology: db (postgres:16-alpine) <- migrate (one-shot) <- backend (FastAPI)
+# Tuned for constrained local development hosts (~3.7 GiB total RAM).
+# ==============================================================================
+
+x-backend-common: &backend-common
+  image: spendwise-ai-backend:local
+  build:
+    context: ./backend
+    dockerfile: Dockerfile
+  environment:
+    APP_NAME: ${APP_NAME:-SpendWise-AI}
+    APP_ENV: ${APP_ENV:-development}
+    APP_DEBUG: ${APP_DEBUG:-false}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    API_V1_PREFIX: ${API_V1_PREFIX:-/api/v1}
+    CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:3000}
+    BACKEND_HOST: ${BACKEND_HOST:-0.0.0.0}
+    BACKEND_PORT: ${BACKEND_PORT:-8000}
+    BACKEND_WORKERS: ${BACKEND_WORKERS:-1}
+    APP_SECRET_KEY: ${APP_SECRET_KEY:?Set APP_SECRET_KEY in .env}
+    API_AUTH_ENABLED: ${API_AUTH_ENABLED:-false}
+    API_ACCESS_KEY: ${API_ACCESS_KEY:-}
+    DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
+  mem_limit: 256m
+  cpus: 1.0
+  security_opt:
+    - no-new-privileges:true
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    command:
+      - postgres
+      - -c
+      - shared_buffers=64MB
+      - -c
+      - work_mem=2MB
+      - -c
+      - max_connections=30
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:?Set POSTGRES_DB in .env}
+      POSTGRES_USER: ${POSTGRES_USER:?Set POSTGRES_USER in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - spendwise_internal
+    mem_limit: 256m
+    cpus: 1.0
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 10s
+
+  migrate:
+    <<: *backend-common
+    command: ["alembic", "-c", "alembic.ini", "upgrade", "head"]
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - spendwise_internal
+
+  backend:
+    <<: *backend-common
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${BACKEND_PORT:-8000}:${BACKEND_PORT:-8000}"
+    networks:
+      - spendwise_internal
+      - spendwise_edge
+
+volumes:
+  postgres_data:
+
+networks:
+  spendwise_internal:
+    driver: bridge
+    internal: true
+  spendwise_edge:
+    driver: bridge
