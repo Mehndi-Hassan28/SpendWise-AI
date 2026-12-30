@@ -10,6 +10,7 @@ from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError, SQLAlchemyError
 from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from app.core.config import Settings, get_settings, normalize_database_url
 
@@ -56,6 +57,10 @@ def create_engine_from_settings(settings: Settings) -> Engine:
                 "connect_args": {"connect_timeout": settings.db_connect_timeout_seconds},
             }
         )
+    elif parsed_url.drivername.startswith("sqlite"):
+        # Close each SQLite connection on the same thread that opened it to avoid
+        # cross-thread ProgrammingError and leaked ResourceWarning during dispose().
+        kwargs["poolclass"] = NullPool
 
     return create_engine(parsed_url, **kwargs)
 

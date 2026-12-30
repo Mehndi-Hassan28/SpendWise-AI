@@ -5,8 +5,10 @@ from __future__ import annotations
 from fastapi import APIRouter
 
 from app.api.v1.health import router as health_router
+from app.api.v1.ml import router as ml_router
 from app.api.v1.ready import router as ready_router
 
 api_v1_router = APIRouter()
 api_v1_router.include_router(health_router)
 api_v1_router.include_router(ready_router)
+api_v1_router.include_router(ml_router)

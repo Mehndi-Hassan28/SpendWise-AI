@@ -1,0 +1,351 @@
+"""Simple, leakage-aware creator performance regression model (M3.3).
+
+Reuses the M3.1 synthetic dataset and M3.2 feature engineering pipeline.
+The dataset is very small and synthetic, so outputs are for pipeline validation
+only and must not be treated as production-grade predictions.
+"""
+
+from __future__ import annotations
+
+import json
+from collections import defaultdict
+from collections.abc import Mapping, Sequence
+from pathlib import Path
+from typing import Any
+
+import joblib
+import numpy as np
+from sklearn.dummy import DummyRegressor
+from sklearn.linear_model import Ridge
+from sklearn.metrics import mean_absolute_error, r2_score, root_mean_squared_error
+from sklearn.model_selection import GroupKFold, train_test_split
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+
+from app.ml.feature_engineering import (
+    Dataset,
+    TabularPreprocessor,
+    build_creator_prediction_features,
+    creator_preprocessor,
+    load_dataset,
+)
+
+MODEL_VERSION = "m3.3-creator-ridge-v1"
+TARGET_NAME = "campaign_engagement_rate"
+TARGET_DEFINITION = "engagements / impressions from final campaign_results"
+RANDOM_STATE = 42
+DEFAULT_ALPHA = 1.0
+DEFAULT_TEST_SIZE = 0.25
+
+DEFAULT_MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "creator_performance_v1.joblib"
+DEFAULT_METADATA_PATH = Path(__file__).resolve().parents[2] / "models" / "creator_performance_v1.meta.json"
+
+
+def _to_finite_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if np.isfinite(parsed) else None
+
+
+def build_creator_training_examples(dataset: Dataset) -> list[dict[str, Any]]:
+    """Pair M3.2 pre-campaign creator features with existing final outcome targets.
+
+    Target: ``engagements / impressions`` from each participation's final
+    ``campaign_results`` record. No synthetic or invented target values are added.
+    """
+    participation_lookup: dict[tuple[str, str], str] = {}
+    for participation in dataset.get("campaign_participations", ()):
+        key = (str(participation.get("creator_id")), str(participation.get("campaign_id")))
+        participation_lookup[key] = str(participation.get("id"))
+
+    final_results_by_participation: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
+    for result in dataset.get("campaign_results", ()):
+        if result.get("is_final"):
+            final_results_by_participation[str(result.get("participation_id"))].append(result)
+
+    examples: list[dict[str, Any]] = []
+    for row in build_creator_prediction_features(dataset):
+        creator_id = str(row["creator_id"])
+        campaign_id = str(row["campaign_id"])
+        participation_id = participation_lookup.get((creator_id, campaign_id))
+        if participation_id is None:
+            continue
+        results = final_results_by_participation.get(participation_id, [])
+        if not results:
+            continue
+        result = results[-1]
+        engagements = _to_finite_float(result.get("engagements"))
+        impressions = _to_finite_float(result.get("impressions"))
+        if engagements is None or impressions is None or impressions <= 0:
+            continue
+        examples.append({
+            "creator_id": creator_id,
+            "campaign_id": campaign_id,
+            "features": row["features"],
+            "target": engagements / impressions,
+        })
+    return examples
+
+
+def _dicts_to_matrix(rows: Sequence[Mapping[str, float]], feature_names: Sequence[str]) -> np.ndarray:
+    return np.array(
+        [[float(row.get(name, 0.0)) for name in feature_names] for row in rows],
+        dtype=np.float64,
+    )
+
+
+def _regression_metrics(y_true: Sequence[float], y_pred: Sequence[float]) -> dict[str, float | None]:
+    true_arr = np.asarray(y_true, dtype=np.float64)
+    pred_arr = np.asarray(y_pred, dtype=np.float64)
+    r2: float | None = None
+    if len(true_arr) >= 2 and float(np.std(true_arr)) > 0.0:
+        r2 = float(r2_score(true_arr, pred_arr))
+    return {
+        "mae": float(mean_absolute_error(true_arr, pred_arr)),
+        "rmse": float(root_mean_squared_error(true_arr, pred_arr)),
+        "r2": r2,
+    }
+
+
+def _make_ridge_pipeline(alpha: float, random_state: int) -> Pipeline:
+    return Pipeline([
+        ("scaler", StandardScaler()),
+        ("regressor", Ridge(alpha=alpha, random_state=random_state)),
+    ])
+
+
+def _evaluate_group_kfold(
+    examples: Sequence[Mapping[str, Any]],
+    *,
+    alpha: float,
+    random_state: int,
+) -> dict[str, Any] | None:
+    """Evaluate unseen-campaign generalization by refitting preprocessing per fold."""
+    groups = np.array([str(example["campaign_id"]) for example in examples])
+    unique_groups = sorted(set(groups.tolist()))
+    if len(unique_groups) < 2:
+        return None
+
+    n_splits = min(len(unique_groups), 5)
+    splitter = GroupKFold(n_splits=n_splits)
+    y_all = np.array([float(example["target"]) for example in examples], dtype=np.float64)
+    indices = np.arange(len(examples))
+
+    all_true: list[float] = []
+    all_model_pred: list[float] = []
+    all_baseline_pred: list[float] = []
+    folds: list[dict[str, Any]] = []
+
+    for fold_idx, (train_idx, test_idx) in enumerate(splitter.split(indices, y_all, groups), start=1):
+        train_features = [examples[i]["features"] for i in train_idx]
+        test_features = [examples[i]["features"] for i in test_idx]
+        y_train = y_all[train_idx]
+        y_test = y_all[test_idx]
+
+        fold_prep = creator_preprocessor()
+        X_train_dicts = fold_prep.fit_transform(train_features)
+        X_test_dicts = fold_prep.transform(test_features)
+        feature_names = list(X_train_dicts[0].keys())
+        X_train = _dicts_to_matrix(X_train_dicts, feature_names)
+        X_test = _dicts_to_matrix(X_test_dicts, feature_names)
+
+        baseline = DummyRegressor(strategy="mean").fit(X_train, y_train)
+        model = _make_ridge_pipeline(alpha=alpha, random_state=random_state).fit(X_train, y_train)
+
+        base_pred = baseline.predict(X_test)
+        model_pred = model.predict(X_test)
+
+        all_true.extend(y_test.tolist())
+        all_baseline_pred.extend(base_pred.tolist())
+        all_model_pred.extend(model_pred.tolist())
+        folds.append({
+            "fold": fold_idx,
+            "held_out_campaigns": sorted(set(groups[test_idx].tolist())),
+            "n_train": int(len(train_idx)),
+            "n_test": int(len(test_idx)),
+            "baseline": _regression_metrics(y_test, base_pred),
+            "ridge": _regression_metrics(y_test, model_pred),
+        })
+
+    return {
+        "n_splits": n_splits,
+        "folds": folds,
+        "overall_baseline": _regression_metrics(all_true, all_baseline_pred),
+        "overall_ridge": _regression_metrics(all_true, all_model_pred),
+    }
+
+
+def train_creator_model(
+    dataset: Dataset | None = None,
+    *,
+    test_size: float = DEFAULT_TEST_SIZE,
+    random_state: int = RANDOM_STATE,
+    alpha: float = DEFAULT_ALPHA,
+) -> dict[str, Any]:
+    """Train and evaluate the creator performance Ridge model and mean baseline.
+
+    Preprocessing is fit strictly on the training split to avoid data leakage.
+    """
+    loaded_dataset = load_dataset() if dataset is None else dataset
+    examples = build_creator_training_examples(loaded_dataset)
+    if len(examples) < 4:
+        raise ValueError(f"Need at least 4 labeled creator examples to split and train; got {len(examples)}.")
+
+    indices = np.arange(len(examples))
+    y_all = np.array([float(example["target"]) for example in examples], dtype=np.float64)
+    train_idx, test_idx = train_test_split(indices, test_size=test_size, random_state=random_state)
+    train_idx = np.sort(train_idx)
+    test_idx = np.sort(test_idx)
+
+    train_features = [examples[i]["features"] for i in train_idx]
+    test_features = [examples[i]["features"] for i in test_idx]
+    y_train = y_all[train_idx]
+    y_test = y_all[test_idx]
+
+    preprocessor = creator_preprocessor()
+    X_train_dicts = preprocessor.fit_transform(train_features)
+    X_test_dicts = preprocessor.transform(test_features)
+    feature_names = list(X_train_dicts[0].keys())
+    X_train = _dicts_to_matrix(X_train_dicts, feature_names)
+    X_test = _dicts_to_matrix(X_test_dicts, feature_names)
+
+    baseline = DummyRegressor(strategy="mean").fit(X_train, y_train)
+    model = _make_ridge_pipeline(alpha=alpha, random_state=random_state).fit(X_train, y_train)
+
+    train_pred_model = model.predict(X_train)
+    test_pred_model = model.predict(X_test)
+    train_pred_baseline = baseline.predict(X_train)
+    test_pred_baseline = baseline.predict(X_test)
+
+    group_cv = _evaluate_group_kfold(examples, alpha=alpha, random_state=random_state)
+
+    metadata = loaded_dataset.get("metadata", {})
+    evaluation = {
+        "dataset_version": metadata.get("dataset_version"),
+        "is_synthetic": bool(metadata.get("is_synthetic", False)),
+        "n_total": int(len(examples)),
+        "n_train": int(len(train_idx)),
+        "n_test": int(len(test_idx)),
+        "n_features_encoded": int(len(feature_names)),
+        "test_size": float(test_size),
+        "random_state": int(random_state),
+        "target_stats": {
+            "min": float(np.min(y_all)),
+            "max": float(np.max(y_all)),
+            "mean": float(np.mean(y_all)),
+            "std": float(np.std(y_all)),
+        },
+        "holdout": {
+            "train_creator_ids": [examples[i]["creator_id"] for i in train_idx],
+            "test_creator_ids": [examples[i]["creator_id"] for i in test_idx],
+            "baseline_train": _regression_metrics(y_train, train_pred_baseline),
+            "baseline_test": _regression_metrics(y_test, test_pred_baseline),
+            "ridge_train": _regression_metrics(y_train, train_pred_model),
+            "ridge_test": _regression_metrics(y_test, test_pred_model),
+            "test_predictions": [
+                {
+                    "creator_id": examples[i]["creator_id"],
+                    "campaign_id": examples[i]["campaign_id"],
+                    "actual": float(y_test[pos]),
+                    "baseline_predicted": float(test_pred_baseline[pos]),
+                    "ridge_predicted": float(test_pred_model[pos]),
+                }
+                for pos, i in enumerate(test_idx)
+            ],
+        },
+        "campaign_group_cv": group_cv,
+        "limitations": [
+            "Preliminary pipeline-validation result only; not reliable for real-world accuracy claims.",
+            "Trained on a very small synthetic fixture where outcomes are deterministically derived.",
+        ],
+    }
+
+    return {
+        "model_version": MODEL_VERSION,
+        "target_name": TARGET_NAME,
+        "target_definition": TARGET_DEFINITION,
+        "algorithm": "StandardScaler + Ridge",
+        "baseline_algorithm": "DummyRegressor(strategy='mean')",
+        "random_state": int(random_state),
+        "alpha": float(alpha),
+        "feature_names": feature_names,
+        "preprocessor_state": preprocessor.state_dict(),
+        "model": model,
+        "baseline_model": baseline,
+        "evaluation": evaluation,
+    }
+
+
+def save_creator_model(
+    bundle: Mapping[str, Any],
+    model_path: str | Path = DEFAULT_MODEL_PATH,
+    metadata_path: str | Path | None = None,
+) -> tuple[Path, Path]:
+    """Persist the trained model bundle (.joblib) and JSON config/evaluation sidecar."""
+    target_model_path = Path(model_path)
+    target_metadata_path = (
+        Path(metadata_path) if metadata_path is not None else target_model_path.with_suffix(".meta.json")
+    )
+    target_model_path.parent.mkdir(parents=True, exist_ok=True)
+    target_metadata_path.parent.mkdir(parents=True, exist_ok=True)
+
+    joblib.dump(dict(bundle), target_model_path)
+    sidecar = {
+        key: value
+        for key, value in bundle.items()
+        if key not in {"model", "baseline_model"}
+    }
+    target_metadata_path.write_text(json.dumps(sidecar, indent=2) + "\n", encoding="utf-8")
+    return target_model_path, target_metadata_path
+
+
+def load_creator_model(model_path: str | Path = DEFAULT_MODEL_PATH) -> dict[str, Any]:
+    """Load a previously saved creator performance model bundle."""
+    bundle = joblib.load(Path(model_path))
+    required_keys = {"model", "preprocessor_state", "feature_names", "target_name", "model_version"}
+    missing = required_keys - set(bundle.keys())
+    if missing:
+        raise ValueError(f"Loaded model bundle is missing required keys: {sorted(missing)}")
+    return bundle
+
+
+def predict_creator_performance(
+    creator_features: Mapping[str, Any],
+    *,
+    bundle: Mapping[str, Any] | None = None,
+    model_path: str | Path = DEFAULT_MODEL_PATH,
+) -> dict[str, Any]:
+    """Predict ``campaign_engagement_rate`` from a single creator feature dictionary."""
+    loaded_bundle = load_creator_model(model_path) if bundle is None else bundle
+    preprocessor = TabularPreprocessor.from_state_dict(loaded_bundle["preprocessor_state"])
+    transformed = preprocessor.transform([creator_features])
+    X = _dicts_to_matrix(transformed, loaded_bundle["feature_names"])
+    prediction = float(loaded_bundle["model"].predict(X)[0])
+    return {
+        "target": str(loaded_bundle["target_name"]),
+        "predicted_value": prediction,
+        "model_version": str(loaded_bundle["model_version"]),
+    }
+
+
+def main() -> None:
+    bundle = train_creator_model()
+    model_path, metadata_path = save_creator_model(bundle)
+    evaluation = bundle["evaluation"]
+    print(f"Saved model: {model_path}")
+    print(f"Saved metadata: {metadata_path}")
+    print(json.dumps(evaluation["holdout"], indent=2))
+    if evaluation["campaign_group_cv"] is not None:
+        print("Campaign GroupKFold overall:")
+        print(json.dumps({
+            "baseline": evaluation["campaign_group_cv"]["overall_baseline"],
+            "ridge": evaluation["campaign_group_cv"]["overall_ridge"],
+        }, indent=2))
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,323 @@
+{
+  "model_version": "m3.3-creator-ridge-v1",
+  "target_name": "campaign_engagement_rate",
+  "target_definition": "engagements / impressions from final campaign_results",
+  "algorithm": "StandardScaler + Ridge",
+  "baseline_algorithm": "DummyRegressor(strategy='mean')",
+  "random_state": 42,
+  "alpha": 1.0,
+  "feature_names": [
+    "followers",
+    "followers__missing",
+    "follower_growth_rate_30d",
+    "follower_growth_rate_30d__missing",
+    "avg_views",
+    "avg_views__missing",
+    "avg_likes",
+    "avg_likes__missing",
+    "avg_comments",
+    "avg_comments__missing",
+    "avg_shares",
+    "avg_shares__missing",
+    "engagement_rate",
+    "engagement_rate__missing",
+    "posts_last_30d",
+    "posts_last_30d__missing",
+    "engagement_volatility",
+    "engagement_volatility__missing",
+    "audience_authenticity_score",
+    "audience_authenticity_score__missing",
+    "brand_safety_score",
+    "brand_safety_score__missing",
+    "trust_score",
+    "trust_score__missing",
+    "audience_relevance_score",
+    "audience_relevance_score__missing",
+    "estimated_fee_usd",
+    "estimated_fee_usd__missing",
+    "deliverables_count",
+    "deliverables_count__missing",
+    "historical_campaign_count",
+    "historical_campaign_count__missing",
+    "historical_avg_engagement_rate",
+    "historical_avg_engagement_rate__missing",
+    "historical_avg_ctr",
+    "historical_avg_ctr__missing",
+    "historical_avg_conversion_rate",
+    "historical_avg_conversion_rate__missing",
+    "historical_avg_roas",
+    "historical_avg_roas__missing",
+    "platform=instagram",
+    "platform=youtube",
+    "platform__missing",
+    "platform__unknown",
+    "tier=macro",
+    "tier=micro",
+    "tier=mid",
+    "tier=nano",
+    "tier__missing",
+    "tier__unknown",
+    "primary_category=beauty",
+    "primary_category=education",
+    "primary_category=food",
+    "primary_category=lifestyle",
+    "primary_category=technology",
+    "primary_category__missing",
+    "primary_category__unknown",
+    "niche=beauty",
+    "niche=education",
+    "niche=food",
+    "niche=lifestyle",
+    "niche=technology",
+    "niche__missing",
+    "niche__unknown",
+    "country_code=au",
+    "country_code=ca",
+    "country_code=gb",
+    "country_code=in",
+    "country_code=us",
+    "country_code__missing",
+    "country_code__unknown",
+    "primary_language=en",
+    "primary_language__missing",
+    "primary_language__unknown",
+    "campaign_objective=awareness",
+    "campaign_objective=conversions",
+    "campaign_objective__missing",
+    "campaign_objective__unknown",
+    "campaign_target_category=beauty",
+    "campaign_target_category=technology",
+    "campaign_target_category__missing",
+    "campaign_target_category__unknown",
+    "campaign_target_region=global english",
+    "campaign_target_region=us",
+    "campaign_target_region__missing",
+    "campaign_target_region__unknown"
+  ],
+  "preprocessor_state": {
+    "numeric_columns": [
+      "followers",
+      "follower_growth_rate_30d",
+      "avg_views",
+      "avg_likes",
+      "avg_comments",
+      "avg_shares",
+      "engagement_rate",
+      "posts_last_30d",
+      "engagement_volatility",
+      "audience_authenticity_score",
+      "brand_safety_score",
+      "trust_score",
+      "audience_relevance_score",
+      "estimated_fee_usd",
+      "deliverables_count",
+      "historical_campaign_count",
+      "historical_avg_engagement_rate",
+      "historical_avg_ctr",
+      "historical_avg_conversion_rate",
+      "historical_avg_roas"
+    ],
+    "categorical_columns": [
+      "platform",
+      "tier",
+      "primary_category",
+      "niche",
+      "country_code",
+      "primary_language",
+      "campaign_objective",
+      "campaign_target_category",
+      "campaign_target_region"
+    ],
+    "medians": {
+      "followers": 160500.0,
+      "follower_growth_rate_30d": 0.048,
+      "avg_views": 60000.0,
+      "avg_likes": 5864.5,
+      "avg_comments": 768.0,
+      "avg_shares": 349.0,
+      "engagement_rate": 0.0485,
+      "posts_last_30d": 7.5,
+      "engagement_volatility": 0.16,
+      "audience_authenticity_score": 0.92,
+      "brand_safety_score": 0.92,
+      "trust_score": 0.92,
+      "audience_relevance_score": 0.0,
+      "estimated_fee_usd": 697.5,
+      "deliverables_count": 2.0,
+      "historical_campaign_count": 0.0,
+      "historical_avg_engagement_rate": 0.0,
+      "historical_avg_ctr": 0.0,
+      "historical_avg_conversion_rate": 0.0,
+      "historical_avg_roas": 0.0
+    },
+    "categories": {
+      "platform": [
+        "instagram",
+        "youtube"
+      ],
+      "tier": [
+        "macro",
+        "micro",
+        "mid",
+        "nano"
+      ],
+      "primary_category": [
+        "beauty",
+        "education",
+        "food",
+        "lifestyle",
+        "technology"
+      ],
+      "niche": [
+        "beauty",
+        "education",
+        "food",
+        "lifestyle",
+        "technology"
+      ],
+      "country_code": [
+        "au",
+        "ca",
+        "gb",
+        "in",
+        "us"
+      ],
+      "primary_language": [
+        "en"
+      ],
+      "campaign_objective": [
+        "awareness",
+        "conversions"
+      ],
+      "campaign_target_category": [
+        "beauty",
+        "technology"
+      ],
+      "campaign_target_region": [
+        "global english",
+        "us"
+      ]
+    }
+  },
+  "evaluation": {
+    "dataset_version": "m3.1-synthetic-v1",
+    "is_synthetic": true,
+    "n_total": 8,
+    "n_train": 6,
+    "n_test": 2,
+    "n_features_encoded": 86,
+    "test_size": 0.25,
+    "random_state": 42,
+    "target_stats": {
+      "min": 0.03553921568627451,
+      "max": 0.085,
+      "mean": 0.05900768356095243,
+      "std": 0.017407455244113752
+    },
+    "holdout": {
+      "train_creator_ids": [
+        "827ffb4c-f4bf-5ef8-9eae-eb4fd85ceac0",
+        "b17ee441-535a-5774-b72f-00fd25d7138a",
+        "3cdb4d42-3d9b-5add-90b7-62b4c1551113",
+        "575c604d-58e2-5ac9-95b2-c391f7c29551",
+        "af03e365-f765-59a0-b715-cae8d7eff38f",
+        "610c5bfa-5a13-5670-bbb7-5392f06e6032"
+      ],
+      "test_creator_ids": [
+        "f041be86-f29a-5b55-a653-e4f5be5bd3ae",
+        "9fc6e21f-96ef-5d75-a72d-573a8dae791a"
+      ],
+      "baseline_train": {
+        "mae": 0.01655120325468791,
+        "rmse": 0.017233960889651352,
+        "r2": 0.0
+      },
+      "baseline_test": {
+        "mae": 0.015605722578708504,
+        "rmse": 0.019543142346257907,
+        "r2": -1.7597247504868236
+      },
+      "ridge_train": {
+        "mae": 0.00021071502561630212,
+        "rmse": 0.00022937183471336966,
+        "r2": 0.9998228627203306
+      },
+      "ridge_test": {
+        "mae": 0.0037709185542261284,
+        "rmse": 0.004593680041420332,
+        "r2": 0.8475250628952932
+      },
+      "test_predictions": [
+        {
+          "creator_id": "f041be86-f29a-5b55-a653-e4f5be5bd3ae",
+          "campaign_id": "35825fea-c4ac-5007-be4d-6ab3c49e48c1",
+          "actual": 0.05906756756756757,
+          "baseline_predicted": 0.06290911420562954,
+          "ridge_predicted": 0.06546185601190387
+        },
+        {
+          "creator_id": "9fc6e21f-96ef-5d75-a72d-573a8dae791a",
+          "campaign_id": "e77e66e3-af76-5c1d-acc7-13ad7217d774",
+          "actual": 0.03553921568627451,
+          "baseline_predicted": 0.06290911420562954,
+          "ridge_predicted": 0.03668676435039047
+        }
+      ]
+    },
+    "campaign_group_cv": {
+      "n_splits": 2,
+      "folds": [
+        {
+          "fold": 1,
+          "held_out_campaigns": [
+            "e77e66e3-af76-5c1d-acc7-13ad7217d774"
+          ],
+          "n_train": 4,
+          "n_test": 4,
+          "baseline": {
+            "mae": 0.021333022663984944,
+            "rmse": 0.02282004280820689,
+            "r2": -0.8178214538165816
+          },
+          "ridge": {
+            "mae": 0.0036578666600285362,
+            "rmse": 0.005095669215015555,
+            "r2": 0.9093598175236072
+          }
+        },
+        {
+          "fold": 2,
+          "held_out_campaigns": [
+            "35825fea-c4ac-5007-be4d-6ab3c49e48c1"
+          ],
+          "n_train": 4,
+          "n_test": 4,
+          "baseline": {
+            "mae": 0.017029017913249057,
+            "rmse": 0.020897575528662726,
+            "r2": -1.1573745494931975
+          },
+          "ridge": {
+            "mae": 0.007576787538695687,
+            "rmse": 0.009475867260908776,
+            "r2": 0.5564202816183339
+          }
+        }
+      ],
+      "overall_baseline": {
+        "mae": 0.019181020288617,
+        "rmse": 0.02187993392065614,
+        "r2": -0.5798703100369074
+      },
+      "overall_ridge": {
+        "mae": 0.0056173270993621115,
+        "rmse": 0.007607821800463653,
+        "r2": 0.8089926459678605
+      }
+    },
+    "limitations": [
+      "Preliminary pipeline-validation result only; not reliable for real-world accuracy claims.",
+      "Trained on a very small synthetic fixture where outcomes are deterministically derived."
+    ]
+  }
+}
