@@ -1,7 +1,7 @@
 """initial_domain_schema
 
 Revision ID: c585e17233a6
-Revises: 
+Revises:
 Create Date: 2026-12-30 13:07:07.389299
 """
 
