@@ -1,48 +1,195 @@
 ﻿"use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Activity, Bell, ChevronDown, CircleHelp, Compass, CreditCard, LayoutDashboard, Menu, MoreHorizontal, Search, ShieldCheck, Sparkles, Users, X } from "lucide-react";
-import { SearchBar } from "@/components/ui/search-bar";
+import {
+  Activity,
+  CreditCard,
+  LayoutDashboard,
+  Menu,
+  PlusCircle,
+  ShieldCheck,
+  Sparkles,
+  Users,
+  X,
+} from "lucide-react";
+import { API_BASE_URL, getHealth, getReady, listCampaigns } from "@/lib/api";
+
+type BackendState = "checking" | "online" | "degraded" | "offline";
 
 const workspaceLinks = [
   { label: "Dashboard", href: "/", icon: LayoutDashboard },
-  { label: "Campaigns", href: "/campaigns/performance", icon: Activity, badge: "12" },
+  { label: "Campaigns", href: "/campaigns/performance", icon: Activity },
+  { label: "New Campaign", href: "/campaigns/new", icon: PlusCircle },
   { label: "Creators", href: "/creators", icon: Users },
-  { label: "Trend Scout", href: "/ai-recommendations?agent=trend-scout", icon: Compass },
 ];
+
 const intelligenceLinks = [
-  { label: "Influencer Intel", href: "/ai-recommendations?agent=influencer-intel", icon: Search },
-  { label: "Campaign Auditor", href: "/risk-analysis", icon: ShieldCheck },
-  { label: "Spending Plan", href: "/budget-optimization", icon: CreditCard },
+  { label: "Risk & ML", href: "/risk-analysis", icon: ShieldCheck },
+  { label: "Budget Optimizer", href: "/budget-optimization", icon: CreditCard },
+  { label: "AI Workbench", href: "/ai-recommendations", icon: Sparkles },
 ];
 
 function Brand() {
-  return <div className="brand"><div className="brand-mark"><span /><span /><span /></div><span>spendwise<span className="brand-ai">.ai</span></span></div>;
+  return (
+    <Link href="/" className="brand">
+      <div className="brand-mark">
+        <span />
+        <span />
+        <span />
+      </div>
+      <span>
+        spendwise<span className="brand-ai">.ai</span>
+      </span>
+    </Link>
+  );
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const [open, setOpen] = useState(false);
-  const allLinks = [...workspaceLinks, ...intelligenceLinks, { label: "AI Assistant", href: "/ai-recommendations", icon: Sparkles }];
-  const activeHref = pathname === "/campaigns/new" ? "/campaigns/performance" : pathname;
-  const links = (items: typeof workspaceLinks) => items.map(({ label, href, icon: Icon, badge }) => {
-    const active = activeHref === href || (href === "/ai-recommendations" && pathname === href);
-    return <Link key={label} href={href} onClick={() => setOpen(false)} className={`nav-link ${active ? "active" : ""}`}><Icon size={18} strokeWidth={1.8} /><span>{label}</span>{badge && <span className="nav-badge">{badge}</span>}</Link>;
-  });
-  const assistant = allLinks[allLinks.length - 1];
-  const AssistantIcon = assistant.icon;
-  return <div className="app-shell">
-    {open && <button className="mobile-scrim" onClick={() => setOpen(false)} aria-label="Close navigation" />}
-    <aside className={`sidebar ${open ? "sidebar-open" : ""}`}>
-      <div className="sidebar-top"><Brand /><button className="icon-button sidebar-close" onClick={() => setOpen(false)} aria-label="Close menu"><X size={20} /></button></div>
-      <div className="workspace-switch"><span className="workspace-avatar">N</span><span className="workspace-copy"><strong>Northstar Studio</strong><small>Pro workspace</small></span><ChevronDown size={15} /></div>
-      <div className="nav-section"><span className="nav-caption">WORKSPACE</span>{links(workspaceLinks)}</div>
-      <div className="nav-section intelligence-section"><span className="nav-caption">INTELLIGENCE</span>{links(intelligenceLinks)}</div>
-      <Link href={assistant.href} onClick={() => setOpen(false)} className={`nav-link assistant-link ${pathname === assistant.href ? "active" : ""}`}><AssistantIcon size={18} strokeWidth={1.8} /><span>AI Assistant</span><span className="ai-status" /></Link>
-      <div className="sidebar-bottom"><div className="help-card"><div className="help-icon"><CircleHelp size={17} /></div><div><strong>Need a hand?</strong><p>Explore the help center</p></div></div><div className="profile-row"><div className="profile-avatar">JL</div><div className="profile-copy"><strong>Jordan Lee</strong><small>jordan@northstar.co</small></div><MoreHorizontal size={18} /></div></div>
-    </aside>
-    <div className="main-shell"><header className="topbar"><div className="topbar-left"><button className="icon-button menu-button" onClick={() => setOpen(true)} aria-label="Open navigation"><Menu size={21} /></button><div className="breadcrumb"><span>Workspace</span><span className="breadcrumb-slash">/</span><strong>{pathname === "/" ? "Dashboard" : pathname.split("/").filter(Boolean).at(-1)?.replaceAll("-", " ")}</strong></div></div><div className="topbar-actions"><SearchBar /><button className="icon-button notification-button" aria-label="Notifications"><Bell size={18} /><i /></button><div className="header-divider" /><div className="header-profile"><span className="profile-avatar small">JL</span><span className="header-name">Jordan Lee</span><ChevronDown size={14} /></div></div></header>{children}</div>
-  </div>;
+  const [backendState, setBackendState] = useState<BackendState>("checking");
+  const [campaignCount, setCampaignCount] = useState<number | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    async function probe() {
+      try {
+        await getHealth();
+        try {
+          await getReady();
+          if (active) setBackendState("online");
+        } catch {
+          if (active) setBackendState("degraded");
+        }
+        try {
+          const page = await listCampaigns({ limit: 1 });
+          if (active) setCampaignCount(page.total);
+        } catch {
+          if (active) setCampaignCount(null);
+        }
+      } catch {
+        if (active) setBackendState("offline");
+      }
+    }
+    void probe();
+    return () => {
+      active = false;
+    };
+  }, [pathname]);
+
+  const statusLabel: Record<BackendState, string> = {
+    checking: "Checking API…",
+    online: "API Connected",
+    degraded: "API Degraded",
+    offline: "API Offline",
+  };
+
+  const renderLinks = (items: typeof workspaceLinks) =>
+    items.map(({ label, href, icon: Icon }) => {
+      const active = pathname === href;
+      const badge = href === "/campaigns/performance" && campaignCount !== null ? String(campaignCount) : null;
+      return (
+        <Link
+          key={href}
+          href={href}
+          onClick={() => setOpen(false)}
+          className={`nav-link ${active ? "active" : ""}`}
+        >
+          <Icon size={17} strokeWidth={1.8} />
+          <span>{label}</span>
+          {badge !== null && <span className="nav-badge">{badge}</span>}
+        </Link>
+      );
+    });
+
+  const crumb =
+    pathname === "/"
+      ? "Dashboard"
+      : pathname
+          .split("/")
+          .filter(Boolean)
+          .map((part) => part.replaceAll("-", " "))
+          .join(" / ");
+
+  return (
+    <div className="app-shell">
+      {open && (
+        <button
+          type="button"
+          className="mobile-scrim"
+          onClick={() => setOpen(false)}
+          aria-label="Close navigation"
+        />
+      )}
+      <aside className={`sidebar ${open ? "sidebar-open" : ""}`}>
+        <div className="sidebar-top">
+          <Brand />
+          <button
+            type="button"
+            className="icon-button sidebar-close"
+            onClick={() => setOpen(false)}
+            aria-label="Close menu"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        <div className="workspace-switch">
+          <span className="workspace-avatar">SW</span>
+          <span className="workspace-copy">
+            <strong>SpendWise Workbench</strong>
+            <small>M6 Decision Suite</small>
+          </span>
+        </div>
+
+        <div className="nav-section">
+          <span className="nav-caption">Workspace</span>
+          {renderLinks(workspaceLinks)}
+        </div>
+
+        <div className="nav-section">
+          <span className="nav-caption">Intelligence</span>
+          {renderLinks(intelligenceLinks)}
+        </div>
+
+        <div className="sidebar-bottom">
+          <div className="backend-status-card" role="status">
+            <span className={`status-dot ${backendState === "checking" ? "" : backendState}`} />
+            <div>
+              <strong>{statusLabel[backendState]}</strong>
+              <p>{API_BASE_URL}</p>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <div className="main-shell">
+        <header className="topbar">
+          <div className="topbar-left">
+            <button
+              type="button"
+              className="icon-button menu-button"
+              onClick={() => setOpen(true)}
+              aria-label="Open navigation"
+            >
+              <Menu size={20} />
+            </button>
+            <div className="breadcrumb">
+              <span>SpendWise-AI</span>
+              <span className="breadcrumb-slash">/</span>
+              <strong>{crumb}</strong>
+            </div>
+          </div>
+          <div className="topbar-actions">
+            <span className={`prov-badge ${backendState === "online" ? "prov-live" : "prov-preliminary"}`}>
+              {statusLabel[backendState]}
+            </span>
+          </div>
+        </header>
+        {children}
+      </div>
+    </div>
+  );
 }

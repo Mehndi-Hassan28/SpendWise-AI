@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter
 
+from app.api.v1.agents import router as agents_router
 from app.api.v1.brands import router as brands_router
 from app.api.v1.campaigns import router as campaigns_router
 from app.api.v1.creators import profiles_router, router as creators_router
@@ -32,3 +33,4 @@ api_v1_router.include_router(participation_items_router)
 api_v1_router.include_router(results_router)
 api_v1_router.include_router(ml_router)
 api_v1_router.include_router(optimization_router)
+api_v1_router.include_router(agents_router)
