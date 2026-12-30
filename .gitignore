@@ -1,0 +1,214 @@
+# ==============================================================================
+# SpendWise-AI .gitignore
+# Covers: Python, Node.js, Next.js, Docker, IDEs, secrets, datasets,
+#         model artifacts, logs, and generated files.
+# ==============================================================================
+
+# ------------------------------------------------------------------------------
+# Environment & Secrets
+# ------------------------------------------------------------------------------
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+secrets/
+credentials*.json
+service-account*.json
+
+# ------------------------------------------------------------------------------
+# Operating System & Editor / IDE Files
+# ------------------------------------------------------------------------------
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+Desktop.ini
+
+.vscode/
+!.vscode/extensions.json
+.idea/
+*.iml
+*.ipr
+*.iws
+*.swp
+*.swo
+*~
+.project
+.classpath
+.settings/
+
+# ------------------------------------------------------------------------------
+# Python
+# ------------------------------------------------------------------------------
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+.eggs/
+build/
+dist/
+develop-eggs/
+downloads/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+share/python-wheels/
+.installed.cfg
+MANIFEST
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+.python-version
+
+# Testing, coverage, typing & linters
+.pytest_cache/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+nosetests.xml
+.hypothesis/
+.mypy_cache/
+.dmypy.json
+dmypy.json
+.pyre/
+.pytype/
+.ruff_cache/
+.tox/
+.nox/
+
+# Jupyter Notebooks
+.ipynb_checkpoints/
+*-checkpoint.ipynb
+
+# ------------------------------------------------------------------------------
+# Node.js & Next.js
+# ------------------------------------------------------------------------------
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+.pnp
+.pnp.js
+.yarn/cache
+.yarn/unplugged
+.yarn/build-state.gz
+.yarn/install-state.gz
+
+# Next.js build output & caches
+.next/
+out/
+next-env.d.ts
+*.tsbuildinfo
+.turbo/
+.vercel/
+.swc/
+.eslintcache
+.stylelintcache
+
+# Frontend test output
+coverage/
+playwright-report/
+test-results/
+
+# ------------------------------------------------------------------------------
+# Docker & Local Runtime Data
+# ------------------------------------------------------------------------------
+docker-compose.override.yml
+.docker/
+pgdata/
+postgres_data/
+*.pid
+*.seed
+*.pid.lock
+
+# ------------------------------------------------------------------------------
+# Datasets & Local Databases
+# ------------------------------------------------------------------------------
+data/raw/*
+data/interim/*
+data/processed/*
+data/external/*
+!data/raw/.gitkeep
+!data/interim/.gitkeep
+!data/processed/.gitkeep
+!data/external/.gitkeep
+
+*.csv
+*.tsv
+*.parquet
+*.feather
+*.arrow
+*.h5
+*.hdf5
+*.avro
+*.orc
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.dump
+*.sql.gz
+# Uncomment if small deterministic fixtures are intentionally committed later:
+# !data/seed/*.csv
+
+# ------------------------------------------------------------------------------
+# ML Model Artifacts, Experiment Tracking & Reports
+# ------------------------------------------------------------------------------
+models/*
+artifacts/*
+!models/.gitkeep
+!artifacts/.gitkeep
+
+*.pkl
+*.pickle
+*.joblib
+*.ubj
+*.xgb
+*.bst
+*.cbm
+*.onnx
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.bin
+*.mlmodel
+
+mlruns/
+mlartifacts/
+wandb/
+catboost_info/
+tensorboard_logs/
+
+# ------------------------------------------------------------------------------
+# Logs, Temporary & Generated Files
+# ------------------------------------------------------------------------------
+logs/
+*.log
+tmp/
+temp/
+cache/
+.cache/
+*.tmp
+*.bak
+generated/
+reports/generated/
+openapi.generated.json
