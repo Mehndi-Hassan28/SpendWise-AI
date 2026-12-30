@@ -28,6 +28,6 @@ There is no Compose configuration or backend service in this repository, so this
 
 ## Files
 
-- `frontend/Dockerfile` — Node 22 multi-stage production image.
-- `frontend/.dockerignore` — excludes Git metadata, local dependencies/build output, and environment files from the build context (except `.env.example`).
-- `frontend/.env.example` — non-secret runtime configuration for the container.
+- `../../frontend/Dockerfile` — Node 22 multi-stage production image.
+- `../../frontend/.dockerignore` — excludes Git metadata, local dependencies/build output, and environment files from the build context (except `.env.example`).
+- `../../frontend/.env.example` — non-secret runtime configuration for the container.

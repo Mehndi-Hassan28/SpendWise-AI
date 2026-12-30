@@ -58,7 +58,7 @@ Note: `min_possible_budget_usd` and `max_possible_budget_usd` are computed stric
 2. **Deduplicated cross-creator reach** — current M3.4 baseline sums additive impressions.
 3. **Conversion, attributed revenue, and ROAS objectives** — not yet predicted by M3.3/M3.4.
 4. **Competitor exclusivity history & booking-calendar availability** — not present in backend models.
-5. **Multi-currency FX conversion** — backend database enforces `USD` only (unlike the illustrative ₹ mock UI in `OPTIMIZATION_UI_REQUIREMENTS.md`).
+5. **Multi-currency FX conversion** — backend database enforces `USD` only (unlike the illustrative ₹ mock UI in [`OPTIMIZATION_UI_REQUIREMENTS.md`](../../requirements/OPTIMIZATION_UI_REQUIREMENTS.md)).
 
 ## Preliminary M3.1 Dataset Screening (`is_synthetic: true`)
 
