@@ -9,13 +9,13 @@
 
 | Milestone | Key Implementation & Artifacts | Tests | Report |
 | --- | --- | --- | --- |
-| **M3.1** Data Preparation | `backend/scripts/prepare_synthetic_dataset.py`, `backend/data/synthetic/creator_campaign_seed_v1.json` | `backend/tests/test_synthetic_dataset.py` (`5`) | `DATA_PREPARATION_REPORT.md` |
-| **M3.2** Feature Engineering | `backend/app/ml/__init__.py`, `backend/app/ml/feature_engineering.py` | `backend/tests/test_feature_engineering.py` (`6`) | `FEATURE_ENGINEERING_REPORT.md` |
-| **M3.3** Creator Prediction | `backend/app/ml/creator_model.py`, `backend/models/creator_performance_v1.joblib`, `backend/models/creator_performance_v1.meta.json` | `backend/tests/test_creator_model.py` (`5`) | `CREATOR_MODEL_REPORT.md` |
-| **M3.4** Campaign Prediction | `backend/app/ml/campaign_model.py` | `backend/tests/test_campaign_model.py` (`5`) | `CAMPAIGN_MODEL_REPORT.md` |
-| **M3.5** Risk Assessment | `backend/app/ml/risk_model.py` | `backend/tests/test_risk_model.py` (`5`) | `RISK_ASSESSMENT_REPORT.md` |
-| **M3.6** Model Evaluation | `backend/app/ml/model_evaluation.py` | `backend/tests/test_model_evaluation.py` (`6`) | `MODEL_EVALUATION_REPORT.md` |
-| **M3.7** ML API Integration | `backend/app/schemas/ml.py`, `backend/app/api/v1/ml.py`, `backend/app/api/v1/router.py`, `backend/requirements.txt` | `backend/tests/test_ml_api.py` (`7`) | `ML_API_INTEGRATION_REPORT.md` |
+| **M3.1** Data Preparation | `backend/scripts/prepare_synthetic_dataset.py`, `backend/data/synthetic/creator_campaign_seed_v1.json` | `backend/tests/test_synthetic_dataset.py` (`5`) | [Data preparation report](DATA_PREPARATION_REPORT.md) |
+| **M3.2** Feature Engineering | `backend/app/ml/__init__.py`, `backend/app/ml/feature_engineering.py` | `backend/tests/test_feature_engineering.py` (`6`) | [Feature engineering report](FEATURE_ENGINEERING_REPORT.md) |
+| **M3.3** Creator Prediction | `backend/app/ml/creator_model.py`, `backend/models/creator_performance_v1.joblib`, `backend/models/creator_performance_v1.meta.json` | `backend/tests/test_creator_model.py` (`5`) | [Creator model report](CREATOR_MODEL_REPORT.md) |
+| **M3.4** Campaign Prediction | `backend/app/ml/campaign_model.py` | `backend/tests/test_campaign_model.py` (`5`) | [Campaign model report](CAMPAIGN_MODEL_REPORT.md) |
+| **M3.5** Risk Assessment | `backend/app/ml/risk_model.py` | `backend/tests/test_risk_model.py` (`5`) | [Risk assessment report](RISK_ASSESSMENT_REPORT.md) |
+| **M3.6** Model Evaluation | `backend/app/ml/model_evaluation.py` | `backend/tests/test_model_evaluation.py` (`6`) | [Model evaluation report](MODEL_EVALUATION_REPORT.md) |
+| **M3.7** ML API Integration | `backend/app/schemas/ml.py`, `backend/app/api/v1/ml.py`, `backend/app/api/v1/router.py`, `backend/requirements.txt` | `backend/tests/test_ml_api.py` (`7`) | [ML API integration report](ML_API_INTEGRATION_REPORT.md) |
 
 ## 2. API Endpoints Verified
 
