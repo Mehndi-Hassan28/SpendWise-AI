@@ -32,3 +32,33 @@ class HealthResponse(BaseModel):
         default_factory=HealthChecks,
         description="Individual subsystem readiness checks.",
     )
+
+
+DatabaseStatus = Literal["ok", "unavailable", "not_configured"]
+
+
+class ReadinessChecks(BaseModel):
+    """Dependency-level readiness status indicators."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    database: DatabaseStatus = Field(..., description="PostgreSQL connectivity status.")
+
+
+class ReadinessResponse(BaseModel):
+    """Structured response returned by ``GET /api/v1/ready``."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["ready", "not_ready"] = Field(
+        ...,
+        description="Overall dependency readiness status.",
+    )
+    service: str = Field(..., description="Backend service identifier.")
+    version: str = Field(..., description="Backend semantic version.")
+    environment: str = Field(..., description="Active deployment environment.")
+    timestamp: datetime = Field(..., description="UTC timestamp of the readiness check.")
+    checks: ReadinessChecks = Field(
+        ...,
+        description="Backing dependency connectivity checks.",
+    )

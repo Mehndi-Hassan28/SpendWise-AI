@@ -5,12 +5,34 @@ from __future__ import annotations
 import json
 from functools import lru_cache
 from typing import Annotated, Any, Literal
+from urllib.parse import urlsplit
 
 from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 AppEnvironment = Literal["development", "staging", "production", "test"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+_POSTGRES_SCHEMES = frozenset({"postgresql+psycopg", "postgresql"})
+_SQLITE_SCHEMES = frozenset({"sqlite", "sqlite+pysqlite"})
+_ALLOWED_DB_SCHEMES = _POSTGRES_SCHEMES | _SQLITE_SCHEMES
+
+
+def normalize_database_url(raw_url: str) -> str:
+    """Normalize supported PostgreSQL URLs to the installed Psycopg 3 driver.
+
+    Rewrites only the scheme prefix so percent-encoded credentials (e.g. ``p%40ss``)
+    are preserved byte-for-byte without decoding or re-encoding.
+    """
+    cleaned = raw_url.strip()
+    if not cleaned:
+        return ""
+    scheme_sep = cleaned.find("://")
+    if scheme_sep == -1:
+        return cleaned
+    scheme = cleaned[:scheme_sep].lower()
+    if scheme == "postgresql":
+        return f"postgresql+psycopg{cleaned[scheme_sep:]}"
+    return cleaned
 
 
 class Settings(BaseSettings):
@@ -26,6 +48,7 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
         frozen=True,
+        hide_input_in_errors=True,
     )
 
     # Application metadata
@@ -49,6 +72,15 @@ class Settings(BaseSettings):
     app_secret_key: SecretStr = Field(default_factory=lambda: SecretStr(""))
     api_auth_enabled: bool = False
     api_access_key: SecretStr = Field(default_factory=lambda: SecretStr(""))
+
+    # Database (masked via SecretStr because URL embeds credentials)
+    database_url: SecretStr = Field(default_factory=lambda: SecretStr(""))
+    db_pool_size: int = Field(default=5, ge=1, le=50)
+    db_max_overflow: int = Field(default=5, ge=0, le=50)
+    db_pool_timeout_seconds: int = Field(default=5, ge=1, le=60)
+    db_connect_timeout_seconds: int = Field(default=3, ge=1, le=30)
+    db_pool_recycle_seconds: int = Field(default=1800, ge=60)
+    db_echo: bool = False
 
     @field_validator("app_env", mode="before")
     @classmethod
@@ -92,12 +124,43 @@ class Settings(BaseSettings):
             return [str(item).strip() for item in value if str(item).strip()]
         raise ValueError("CORS_ORIGINS must be a comma-separated string or list of strings.")
 
+    @field_validator("database_url", mode="after")
+    @classmethod
+    def _validate_database_url(cls, value: SecretStr) -> SecretStr:
+        """Validate and normalize DATABASE_URL without exposing credentials in errors."""
+        raw_db_url = value.get_secret_value().strip()
+        if not raw_db_url:
+            return value
+        normalized_url = normalize_database_url(raw_db_url)
+        parsed = urlsplit(normalized_url)
+        scheme = parsed.scheme.lower()
+        if scheme not in _ALLOWED_DB_SCHEMES:
+            raise ValueError(
+                "DATABASE_URL must use a supported scheme "
+                "(postgresql+psycopg, postgresql, sqlite)."
+            )
+        if scheme in _POSTGRES_SCHEMES:
+            if not parsed.hostname:
+                raise ValueError("DATABASE_URL is missing a database host.")
+            if not parsed.path or parsed.path == "/":
+                raise ValueError("DATABASE_URL is missing a database name.")
+            try:
+                _ = parsed.port
+            except ValueError as exc:
+                raise ValueError("DATABASE_URL contains an invalid port.") from exc
+        return SecretStr(normalized_url)
+
     @model_validator(mode="after")
     def _validate_security_constraints(self) -> "Settings":
         if self.app_env == "production" and self.app_debug:
             raise ValueError("APP_DEBUG must be false when APP_ENV is 'production'.")
         if self.api_auth_enabled and not self.api_access_key.get_secret_value().strip():
             raise ValueError("API_ACCESS_KEY must be set when API_AUTH_ENABLED is true.")
+
+        raw_db_url = self.database_url.get_secret_value().strip()
+        if raw_db_url and self.app_env == "production":
+            if urlsplit(raw_db_url).scheme.lower() in _SQLITE_SCHEMES:
+                raise ValueError("SQLite DATABASE_URL is not allowed when APP_ENV is 'production'.")
         return self
 
     @property
@@ -116,6 +179,7 @@ class Settings(BaseSettings):
             "api_v1_prefix": self.api_v1_prefix,
             "cors_origins_count": len(self.cors_origins),
             "api_auth_enabled": self.api_auth_enabled,
+            "database_configured": bool(self.database_url.get_secret_value().strip()),
         }
 
 

@@ -121,6 +121,22 @@ class ConflictError(AppError):
         )
 
 
+class ServiceUnavailableError(AppError):
+    """Raised when a required backing dependency is temporarily unavailable."""
+
+    def __init__(
+        self,
+        message: str = "The service is temporarily unavailable.",
+        *,
+        code: str = "SERVICE_UNAVAILABLE",
+    ) -> None:
+        super().__init__(
+            message,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            code=code,
+        )
+
+
 def _build_error_response(
     request: Request,
     *,
