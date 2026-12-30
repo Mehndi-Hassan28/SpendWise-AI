@@ -14,6 +14,7 @@ BACKEND_ROOT = Path(__file__).resolve().parents[1]
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
+import app.db.models  # noqa: F401, E402
 from app.core.config import get_settings, normalize_database_url  # noqa: E402
 from app.db.base import Base  # noqa: E402
 
@@ -22,7 +23,7 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
-# Declarative metadata used for Alembic autogeneration (no tables registered in M1.4).
+# Declarative metadata used for Alembic autogeneration (7 MVP tables registered).
 target_metadata = Base.metadata
 
 

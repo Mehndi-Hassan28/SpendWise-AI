@@ -108,10 +108,20 @@ def test_postgresql_url_normalization_and_percent_encoded_password() -> None:
         dispose_engine(engine)
 
 
-def test_base_metadata_has_naming_convention_and_no_domain_tables() -> None:
-    """M1.4 declarative base must define naming conventions and zero domain tables."""
+def test_base_metadata_registers_expected_domain_tables() -> None:
+    """Declarative base preserves naming conventions and registers the exact 7 M2.1 tables."""
+    import app.db.models  # noqa: F401 - ensure deterministic registration when run standalone
+
     assert Base.metadata.naming_convention == NAMING_CONVENTION
-    assert Base.metadata.tables == {}
+    assert set(Base.metadata.tables.keys()) == {
+        "brands",
+        "campaigns",
+        "creators",
+        "creator_platform_profiles",
+        "creator_metric_snapshots",
+        "campaign_participations",
+        "campaign_results",
+    }
 
 
 def test_get_engine_raises_without_exposing_secrets_when_unconfigured() -> None:
