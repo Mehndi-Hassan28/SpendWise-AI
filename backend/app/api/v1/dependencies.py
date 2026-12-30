@@ -5,12 +5,36 @@ from __future__ import annotations
 import logging
 
 from fastapi import Query
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy.exc import IntegrityError
 
 from app.core.errors import AppError, BadRequestError, ConflictError
 from app.schemas.common import DEFAULT_PAGE_LIMIT, MAX_PAGE_LIMIT, PaginationParams
 
 logger = logging.getLogger(__name__)
+
+
+def escape_like(term: str) -> str:
+    """Escape SQL LIKE wildcard characters so searches match literally."""
+    return term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def require_non_blank(field: str, value: str | None) -> str | None:
+    """Strip an optional query filter and raise standardized 422 if whitespace-only."""
+    if value is None:
+        return None
+    stripped = value.strip()
+    if not stripped:
+        raise RequestValidationError(
+            [
+                {
+                    "loc": ("query", field),
+                    "msg": "Filter value must not be blank.",
+                    "type": "value_error",
+                }
+            ]
+        )
+    return stripped
 
 
 def get_pagination(
