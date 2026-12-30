@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from functools import lru_cache
 from typing import Annotated, Any, Literal
 from urllib.parse import urlsplit
@@ -12,9 +13,11 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 AppEnvironment = Literal["development", "staging", "production", "test"]
 LogLevel = Literal["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
+DataSourceMode = Literal["synthetic", "imported", "manual", "verified"]
 _POSTGRES_SCHEMES = frozenset({"postgresql+psycopg", "postgresql"})
 _SQLITE_SCHEMES = frozenset({"sqlite", "sqlite+pysqlite"})
 _ALLOWED_DB_SCHEMES = _POSTGRES_SCHEMES | _SQLITE_SCHEMES
+_DEFAULT_DATASET_AS_OF = datetime(2026, 12, 30, 0, 0, 0, tzinfo=timezone.utc)
 
 
 def normalize_database_url(raw_url: str) -> str:
@@ -82,6 +85,12 @@ class Settings(BaseSettings):
     db_pool_recycle_seconds: int = Field(default=1800, ge=60)
     db_echo: bool = False
 
+    # Dataset / synthetic seed configuration
+    data_source_mode: DataSourceMode = "synthetic"
+    random_seed: int = Field(default=42, ge=0, le=2**32 - 1)
+    seed_version: str = Field(default="v1.0.0", min_length=1, max_length=32)
+    dataset_as_of: datetime = Field(default=_DEFAULT_DATASET_AS_OF)
+
     @field_validator("app_env", mode="before")
     @classmethod
     def _normalize_app_env(cls, value: Any) -> Any:
@@ -95,6 +104,30 @@ class Settings(BaseSettings):
         if isinstance(value, str):
             return value.strip().upper()
         return value
+
+    @field_validator("data_source_mode", mode="before")
+    @classmethod
+    def _normalize_data_source_mode(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            return value.strip().lower()
+        return value
+
+    @field_validator("seed_version", mode="before")
+    @classmethod
+    def _normalize_seed_version(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            cleaned = value.strip()
+            if not cleaned:
+                raise ValueError("SEED_VERSION must be non-empty.")
+            return cleaned
+        return value
+
+    @field_validator("dataset_as_of", mode="after")
+    @classmethod
+    def _normalize_dataset_as_of(cls, value: datetime) -> datetime:
+        if value.tzinfo is None or value.utcoffset() is None:
+            raise ValueError("DATASET_AS_OF must include a timezone offset (e.g. 'Z').")
+        return value.astimezone(timezone.utc)
 
     @field_validator("api_v1_prefix", mode="before")
     @classmethod
@@ -180,6 +213,10 @@ class Settings(BaseSettings):
             "cors_origins_count": len(self.cors_origins),
             "api_auth_enabled": self.api_auth_enabled,
             "database_configured": bool(self.database_url.get_secret_value().strip()),
+            "data_source_mode": self.data_source_mode,
+            "random_seed": self.random_seed,
+            "seed_version": self.seed_version,
+            "dataset_as_of": self.dataset_as_of.isoformat(),
         }
 
 
