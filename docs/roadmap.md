@@ -1,5 +1,7 @@
 # SpendWise-AI Development Roadmap
 
+> Historical baseline plan. For current, evidence-based milestone status, see [development-roadmap.md](development-roadmap.md).
+
 > **Current Position:** `M1.1 — Repository Foundation` (awaiting human review).  
 > Each milestone must meet its exit criteria before dependent milestones begin.
 
@@ -43,7 +45,7 @@ flowchart TD
 ## Detailed Milestone Breakdown
 
 ### M1.1 — Repository Foundation *(Current)*
-- **Deliverables:** Git repository initialized on `main`, `.gitignore`, `.env.example`, `README.md`, `docs/architecture.md`, `docs/roadmap.md`, `docs/decisions.md`.
+- **Deliverables:** Git repository initialized on `main`, `.gitignore`, `.env.example`, `README.md`, `docs/architecture/architecture.md`, `docs/roadmap.md`, `docs/architecture/decisions.md`.
 - **Exit Criteria:** Clean read-only audit of all docs, no secrets or fake code committed, approved by human reviewer.
 
 ### M1.2 — Infrastructure & Service Scaffolding

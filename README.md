@@ -1,10 +1,8 @@
-# SpendWise-AI
+﻿# SpendWise-AI
 
 An AI-powered **creator investment intelligence platform** designed to help brands evaluate creators, predict campaign performance, assess risks, and optimize influencer marketing budgets using machine learning, deterministic mathematical optimization, and grounded AI agents.
 
-> **Current Milestone:** `M1.5 — Infrastructure Integration`
->
-> Local Docker Compose orchestration (`db`, one-shot `migrate`, `backend`) is wired with health/readiness endpoints and Alembic migrations. Domain models, ML pipelines, optimization, agents, and frontend UI are planned for subsequent milestones.
+> **Current Position:** Phase 4 (M4.1–M4.6) is implemented and verified. The M3.3 model and current optimization workflow use synthetic data and preliminary predictions; Phase 5 agent orchestration has not been implemented.
 
 ---
 
@@ -56,17 +54,17 @@ SpendWise-AI/
 ├── .gitignore            # Repo hygiene rules
 ├── docker-compose.yml    # Local Compose stack (db, migrate, backend)
 ├── README.md             # Project overview and local setup guide
-├── docs/                 # Architecture, roadmap, and ADRs
-│   ├── architecture.md
-│   ├── decisions.md
-│   └── roadmap.md
+├── docs/                 # Architecture, roadmap, and milestone reports
+│   ├── architecture/     # System architecture and ADRs
+│   ├── reports/          # Phase 3 and Phase 4 reports
+│   └── development-roadmap.md
 ├── backend/              # FastAPI + Python 3.12 modular monolith
 │   ├── Dockerfile        # Multi-stage python:3.12-slim non-root image
 │   ├── alembic.ini       # Alembic config (reads DATABASE_URL from settings)
 │   ├── alembic/          # Migration environment, template, and versions/
 │   ├── app/              # FastAPI app, core config/errors/middleware, db, schemas, API v1
 │   └── tests/            # Pytest unit and regression suite
-├── frontend/             # Next.js + TypeScript application (planned)
+├── frontend/             # Next.js + TypeScript workbench
 ├── data/                 # Raw (gitignored) & synthetic seed data (planned: M2)
 └── scripts/              # Data generation & training utilities (planned: M2–M3)
 ```
@@ -75,9 +73,13 @@ SpendWise-AI/
 
 ## Documentation
 
-- [System Architecture](docs/architecture.md) — System overview, modular monolith design, boundaries, data flow, and security model.
-- [Development Roadmap](docs/roadmap.md) — Sequential milestones, dependencies, deliverables, and exit criteria.
-- [Architecture Decision Records](docs/decisions.md) — Approved technology, runtime, data, and design decisions.
+- [Development Roadmap](docs/development-roadmap.md) — Existing phases, verified milestone status, dependencies, and remaining work.
+- [System Architecture](docs/architecture/architecture.md) — System overview, modular monolith design, boundaries, data flow, and security model.
+- [Architecture Decision Records](docs/architecture/decisions.md) — Approved technology, runtime, data, and design decisions.
+- [Phase 3 reports](docs/reports/phase-3/README.md) — M3.1–M3.7 data, ML, risk, evaluation, and API reports.
+- [Phase 3 final report](docs/reports/phase-3/PHASE_3_FINAL_REPORT.md)
+- [Phase 4 reports](docs/reports/phase-4/README.md) — M4.1–M4.6 optimization reports.
+- [Phase 4 final report](docs/reports/phase-4/PHASE_4_FINAL_REPORT.md)
 
 ---
 
@@ -120,7 +122,7 @@ Startup order enforced by Compose:
 
 - Migrations **never** run automatically during FastAPI startup or lifespan.
 - Schema changes run exclusively via the one-shot `migrate` service (or manually via `docker compose run --rm migrate`).
-- Because `alembic/versions/` currently has no revisions yet (`M1.5` precedes domain models), `alembic upgrade head` completes cleanly as a no-op verifying database connectivity and Alembic wiring.
+- The backend includes an initial domain schema revision in `backend/alembic/versions/`; `alembic upgrade head` applies the checked-in schema migration.
 
 ### 4. Health and Readiness Checks
 
@@ -197,12 +199,12 @@ pytest -v
 | M1.2 — Backend Foundation | Complete |
 | M1.4 — Database Foundation | Complete |
 | M1.5 — Infrastructure Integration | Complete (pending review) |
-| M2 — Data Layer & Calibrated Synthetic Dataset | Not started |
-| M3 — ML Performance & Risk Engine | Not started |
-| M4 — OR-Tools Budget Optimization Engine | Not started |
-| M5 — LangGraph Agent Orchestration | Not started |
-| M6 — Next.js Decision Workbench UI | Not started |
-| M7 — Hardening, Testing & Demo Readiness | Not started |
+| M2 — Data Layer & Calibrated Synthetic Dataset | Partial; domain schema/migration and synthetic fixture exist, while CRUD API completion is not documented |
+| M3.1–M3.7 — ML Performance & Risk Engine | Complete; preliminary and synthetic (see Phase 3 report) |
+| M4.1–M4.6 — Intelligent Budget Optimization | Complete; preliminary predictions and synthetic data (see Phase 4 report) |
+| M5 — LangGraph Agent Orchestration | Not implemented; current agent UI examples are mock responses |
+| M6 — Next.js Decision Workbench UI | Partial; screens and frontend checks are documented, backend workflow integration is not verified |
+| M7 — Hardening, Testing & Demo Readiness | Pending; no M7 final verification report found |
 
 ---
 
