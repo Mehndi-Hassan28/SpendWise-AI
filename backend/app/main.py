@@ -15,11 +15,12 @@ from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
 from app.core.middleware import RequestContextMiddleware
+from app.db.session import dispose_engine
 
 logger = logging.getLogger(__name__)
 
 
-def _build_lifespan(settings: Settings):
+def _build_lifespan(settings: Settings, *, uses_default_db: bool):
     """Create a FastAPI lifespan handler bound to the provided settings."""
 
     @asynccontextmanager
@@ -27,6 +28,8 @@ def _build_lifespan(settings: Settings):
         app.state.started_at = time.monotonic()
         logger.info("Starting %s (%s)", settings.service_name, settings.safe_summary())
         yield
+        if uses_default_db:
+            dispose_engine()
         logger.info("Shutting down %s", settings.service_name)
 
     return lifespan
@@ -34,6 +37,7 @@ def _build_lifespan(settings: Settings):
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Create and configure the SpendWise-AI FastAPI application instance."""
+    uses_default_db = settings is None
     resolved_settings = settings if settings is not None else get_settings()
     configure_logging(resolved_settings.log_level)
 
@@ -46,11 +50,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs_url=f"{resolved_settings.api_v1_prefix}/docs" if docs_enabled else None,
         redoc_url=f"{resolved_settings.api_v1_prefix}/redoc" if docs_enabled else None,
         openapi_url=f"{resolved_settings.api_v1_prefix}/openapi.json" if docs_enabled else None,
-        lifespan=_build_lifespan(resolved_settings),
+        lifespan=_build_lifespan(resolved_settings, uses_default_db=uses_default_db),
     )
 
     # Store configuration and initial monotonic timestamp for direct/non-lifespan callers.
     application.state.settings = resolved_settings
+    application.state.uses_default_db = uses_default_db
     application.state.started_at = time.monotonic()
 
     # Configure CORS safely (never combine wildcard origin with credentials).
