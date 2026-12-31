@@ -1,12 +1,16 @@
 import { apiRequest, type QueryParams } from "@/lib/api/client";
 import type {
   AlternativeScenarioSet,
+  AuthTokenResponse,
+  AuthUser,
   Brand,
   BrandCreate,
   Campaign,
   CampaignAnalysisRequest,
   CampaignAnalysisState,
   CampaignCreate,
+  CampaignExplanationRequest,
+  CampaignExplanationResponse,
   CampaignParticipation,
   CampaignPredictionRequest,
   CampaignPredictionResponse,
@@ -14,6 +18,7 @@ import type {
   CampaignResultCreate,
   CampaignRiskResponse,
   CampaignUpdate,
+  ChangePasswordRequest,
   Creator,
   CreatorCreate,
   CreatorDetail,
@@ -23,6 +28,9 @@ import type {
   CreatorPredictionResponse,
   CreatorAllocationPlan,
   HealthResponse,
+  LoginRequest,
+  LogoutRequest,
+  LogoutResponse,
   MetricSnapshot,
   MetricSnapshotCreate,
   ModelEvaluationSummary,
@@ -30,6 +38,8 @@ import type {
   PageResponse,
   ParticipationCreate,
   ParticipationUpdate,
+  RefreshRequest,
+  RegisterRequest,
   ScenarioComparisonResult,
 } from "@/lib/api/types";
 
@@ -167,3 +177,53 @@ export const analyzeCampaignWithAgent = (payload: CampaignAnalysisRequest) =>
     body: payload,
     timeoutMs: 60_000,
   });
+
+export const explainCampaignWithAgent = (payload: CampaignExplanationRequest) =>
+  apiRequest<CampaignExplanationResponse>("/agents/explain", {
+    method: "POST",
+    body: payload,
+    timeoutMs: 30_000,
+  });
+
+// Authentication & Session Lifecycle (M7 + P1)
+export const registerUser = (payload: RegisterRequest) =>
+  apiRequest<AuthTokenResponse>("/auth/register", {
+    method: "POST",
+    body: payload,
+    skipAuthRefresh: true,
+  });
+
+export const loginUser = (payload: LoginRequest) =>
+  apiRequest<AuthTokenResponse>("/auth/login", {
+    method: "POST",
+    body: payload,
+    skipAuthRefresh: true,
+  });
+
+export const refreshAuthTokens = (payload: RefreshRequest) =>
+  apiRequest<AuthTokenResponse>("/auth/refresh", {
+    method: "POST",
+    body: payload,
+    skipAuthRefresh: true,
+  });
+
+export const logoutSession = (payload: LogoutRequest = {}) =>
+  apiRequest<LogoutResponse>("/auth/logout", {
+    method: "POST",
+    body: payload,
+    skipAuthRefresh: true,
+  });
+
+export const logoutAllSessions = () =>
+  apiRequest<LogoutResponse>("/auth/logout-all", {
+    method: "POST",
+  });
+
+export const changePassword = (payload: ChangePasswordRequest) =>
+  apiRequest<AuthTokenResponse>("/auth/change-password", {
+    method: "POST",
+    body: payload,
+  });
+
+export const getCurrentUser = () =>
+  apiRequest<AuthUser>("/auth/me");

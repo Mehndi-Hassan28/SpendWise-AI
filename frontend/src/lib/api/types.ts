@@ -607,35 +607,77 @@ export interface CreatorAllocationPlan {
 }
 
 export interface AlternativeScenario {
-  scenario_id: string;
-  label?: string;
-  strategy?: string;
-  objective?: string;
-  feasible: boolean;
-  solver_status: string;
+  scenario_name: string;
+  objective: string;
+  status: string;
+  explanation?: string | null;
+  selected_creators: CreatorAllocationBreakdown[];
   summary: AllocationSummary;
-  allocation_breakdown: CreatorAllocationBreakdown[];
-  campaign_risk_assessment?: CampaignRiskResponse | null;
-  warnings?: ConstraintIssue[];
+  risk_information?: CampaignRiskResponse | null;
+  constraint_validation?: Record<string, unknown>;
+  solver_status: string;
+  objective_value?: number | null;
+  warnings: ConstraintIssue[];
   [key: string]: unknown;
 }
 
 export interface AlternativeScenarioSet {
   campaign_id?: string | null;
   total_campaign_budget_usd: number;
+  campaign_constraints?: Record<string, unknown>;
   scenarios: AlternativeScenario[];
-  warnings?: ConstraintIssue[];
   is_synthetic: boolean;
   data_source: string;
   [key: string]: unknown;
 }
 
+export interface ScenarioRank {
+  rank: number;
+  scenario_name: string;
+  status: string;
+  metric_value: number;
+}
+
+export interface ObjectiveScenarioRanking {
+  objective: string;
+  metric: string;
+  ranked_scenarios: ScenarioRank[];
+  strongest_scenario_names: string[];
+}
+
+export interface ScenarioMetricComparison {
+  scenario_name: string;
+  status: string;
+  is_recommendation_eligible: boolean;
+  constraint_valid: boolean;
+  constraint_explanation?: string | null;
+  expected_impressions?: number | null;
+  expected_impressions_difference_from_baseline?: number | null;
+  expected_engagements?: number | null;
+  expected_engagements_difference_from_baseline?: number | null;
+  expected_engagement_rate?: number | null;
+  expected_engagement_rate_difference_from_baseline?: number | null;
+  total_allocated_budget_usd: number;
+  allocated_budget_difference_from_baseline_usd?: number | null;
+  remaining_budget_usd: number;
+  selected_creator_count: number;
+  budget_utilization_percentage: number;
+  campaign_risk_score?: number | null;
+  campaign_risk_level?: string | null;
+  [key: string]: unknown;
+}
+
 export interface ScenarioComparisonResult {
-  scenarios?: Array<Record<string, unknown>>;
-  best_by_metric?: Record<string, string | null>;
-  comparisons?: Array<Record<string, unknown>>;
-  warnings?: Array<string | ConstraintIssue>;
-  summary?: string;
+  campaign_id?: string | null;
+  baseline_scenario_name?: string | null;
+  total_campaign_budget_usd: number;
+  objective_rankings: ObjectiveScenarioRanking[];
+  metric_comparisons: ScenarioMetricComparison[];
+  risk_trade_offs: Array<Record<string, unknown>>;
+  warnings: Array<{ code?: string; message?: string } | string | ConstraintIssue>;
+  is_synthetic: boolean;
+  data_source: string;
+  prediction_label?: string;
   [key: string]: unknown;
 }
 
@@ -665,6 +707,76 @@ export interface GroundedRecommendationExplanation {
   text: string;
 }
 
+export type EvidenceSource =
+  | "m3_4_prediction"
+  | "m3_5_campaign_risk"
+  | "m3_creator_risk"
+  | "m4_3_allocation"
+  | "m4_3_risk"
+  | "request_provenance"
+  | "workflow_recommendation";
+
+export type ExplanationFactCategory =
+  | "creator_performance"
+  | "budget"
+  | "risk"
+  | "prediction"
+  | "suggestion"
+  | "caveat"
+  | "provenance";
+
+export interface EvidenceEntry {
+  fact_id: string;
+  category: ExplanationFactCategory;
+  source: EvidenceSource;
+  text: string;
+  is_synthetic: boolean;
+  is_preliminary: boolean;
+  mandatory: boolean;
+  entity_id: string | null;
+  data_origin: string;
+}
+
+export interface EvidenceLedger {
+  entries: EvidenceEntry[];
+  is_synthetic: boolean;
+  is_preliminary: boolean;
+  data_source: string;
+  provenance_label: string;
+}
+
+export type WorkflowNodeName =
+  | "validate_campaign_input"
+  | "predict_campaign"
+  | "assess_campaign_risk"
+  | "optimize_budget"
+  | "generate_recommendation";
+
+export interface NodeTiming {
+  node: WorkflowNodeName;
+  status: "ok" | "failed";
+  duration_ms: number;
+  error_category: string | null;
+}
+
+export interface CreatorRiskItem {
+  creator_id: string;
+  risk_score?: number | null;
+  risk_level?: RiskLevel | null;
+  explanation?: string | null;
+  source?: string;
+  is_preliminary?: boolean;
+  is_synthetic?: boolean | null;
+}
+
+export interface CreatorRiskAssessment {
+  creator_risks: CreatorRiskItem[];
+  risk_model_version?: string | null;
+  is_preliminary?: boolean;
+  is_synthetic?: boolean | null;
+  warnings?: string[];
+}
+
 export interface RecommendationSummary {
   selected_creator_ids: string[];
   total_allocated_budget_usd: number;
@@ -682,6 +794,31 @@ export interface RecommendationSummary {
   adapter_name: string;
   adapter_explanations: GroundedRecommendationExplanation[];
   adapter_warning: string | null;
+  evidence_ledger?: EvidenceLedger | null;
+}
+
+export interface CampaignExplanationRequest {
+  allocation_plan: CreatorAllocationPlan;
+  campaign_prediction?: CampaignPredictionResponse | null;
+  risk_assessment?: CampaignRiskResponse | null;
+  creator_risk_assessment?: CreatorRiskAssessment | null;
+  total_budget_usd?: number | null;
+  is_synthetic?: boolean | null;
+  data_source?: string | null;
+  adapter_name?: string | null;
+}
+
+export interface CampaignExplanationResponse {
+  status: "completed" | "failed";
+  campaign_id: string | null;
+  is_synthetic: boolean;
+  is_preliminary: boolean;
+  data_source: string;
+  provenance_label: string;
+  warnings: string[];
+  errors: string[];
+  recommendation: RecommendationSummary | null;
+  node_timings: NodeTiming[];
 }
 
 export interface CampaignAnalysisState {
@@ -693,4 +830,63 @@ export interface CampaignAnalysisState {
   risk_assessment: CampaignRiskResponse | null;
   allocation_plan: CreatorAllocationPlan | null;
   recommendation: RecommendationSummary | null;
+  node_timings?: NodeTiming[];
+}
+
+// ---------------------------------------------------------------------------
+// Authentication & Session Lifecycle (M7 + P1)
+// ---------------------------------------------------------------------------
+
+export type UserRole = "admin" | "brand";
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  full_name: string;
+  role: UserRole;
+  brand_id: string | null;
+  is_active: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AuthTokenResponse {
+  user: AuthUser;
+  access_token: string;
+  refresh_token: string;
+  token_type: "bearer";
+  expires_in_seconds: number;
+}
+
+export interface LoginRequest {
+  email: string;
+  password: string;
+}
+
+export interface RegisterRequest {
+  email: string;
+  full_name: string;
+  password: string;
+  brand_name: string;
+  brand_industry?: string;
+  brand_primary_region?: string;
+  brand_safety_tier?: BrandSafetyTier;
+}
+
+export interface RefreshRequest {
+  refresh_token: string;
+}
+
+export interface LogoutRequest {
+  refresh_token?: string | null;
+}
+
+export interface LogoutResponse {
+  status: "ok";
+  revoked_sessions: number;
+}
+
+export interface ChangePasswordRequest {
+  current_password: string;
+  new_password: string;
 }

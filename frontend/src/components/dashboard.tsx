@@ -291,7 +291,7 @@ export function Dashboard() {
               countPrefix="$"
               countDecimals={2}
               change={`${campaignTotal} total`}
-              note={campaignTotal > campaigns.length ? `showing first ${campaigns.length}` : "USD across workspace"}
+              note={campaignTotal > campaigns.length ? `sum of first ${campaigns.length} loaded` : "USD across workspace"}
               icon={DollarSign}
               tone="mint"
             /></MotionReveal>
@@ -300,7 +300,7 @@ export function Dashboard() {
               value={String(activeCampaigns)}
               countTo={activeCampaigns}
               change={`${syntheticCampaigns} synthetic`}
-              note="live PostgreSQL records"
+              note={campaignTotal > campaigns.length ? `in first ${campaigns.length} loaded` : "live PostgreSQL records"}
               icon={Activity}
               tone="blue"
             /></MotionReveal>
@@ -309,7 +309,7 @@ export function Dashboard() {
               value={String(creatorTotal)}
               countTo={creatorTotal}
               change={`${activeCreators} active`}
-              note="in loaded page"
+              note={creatorTotal > creators.length ? `in first ${creators.length} loaded` : "across loaded catalog"}
               icon={Users}
               tone="purple"
             /></MotionReveal>
@@ -323,6 +323,14 @@ export function Dashboard() {
               tone="indigo"
             /></MotionReveal>
           </div>
+
+          {(brandTotal > brands.length || campaignTotal > campaigns.length || creatorTotal > creators.length) && (
+            <div className="banner-info" style={{ marginBottom: 16 }}>
+              <span>
+                Showing loaded page limits: {brands.length}/{brandTotal} brands, {campaigns.length}/{campaignTotal} campaigns, and {creators.length}/{creatorTotal} creators. Aggregate KPIs and charts reflect the loaded campaigns only.
+              </span>
+            </div>
+          )}
 
           <div className="overview-grid">
             <MotionReveal className="chart-reveal" delay={0.07} liftOnHover><BudgetByStatusChart campaigns={campaigns} /></MotionReveal>

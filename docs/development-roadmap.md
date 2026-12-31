@@ -15,8 +15,8 @@ This roadmap records the project phases in the existing `docs/roadmap.md`, curre
 | M3.1–M3.7 — ML performance and risk | Complete, preliminary | All seven milestones, `39` M3 tests, and all 4 authenticated `/api/v1/ml/*` endpoints verified on `main` (`e88b441`). Predictions use the small synthetic dataset (`PRELIMINARY_NOT_PRODUCTION_READY`); see [Phase 3 final report](reports/phase-3/PHASE_3_FINAL_REPORT.md). |
 | M4.1–M4.6 — Intelligent budget optimization | Complete, preliminary | Constraints, OR-Tools CP-SAT engine, risk-gated allocation, scenarios, comparison, `29` M4 tests, and all 3 authenticated `/api/v1/optimization/*` endpoints verified on `main` (`e88b441`); predictions and source data remain synthetic/preliminary. See [Phase 4 final report](reports/phase-4/PHASE_4_FINAL_REPORT.md). |
 | M5.1–M5.7 — Agent orchestration | Complete | The LangGraph workflow, M3 prediction/risk and M4 allocation connections, grounded recommendations, mock-first adapter, and unsupported-claim tests are present. See the [Phase 5 workflow design](reports/phase-5/LANGGRAPH_WORKFLOW_DESIGN.md). |
-| M6 — Decision workbench | Partial | Frontend workbench and testing reports are present. The UI data remains illustrative/mock and backend workflow integration is not verified. See the [Phase 6 reports](reports/phase-6/FRONTEND_WORKBENCH_REPORT.md). |
-| M7 — Hardening and demo readiness | Pending | No M7 final verification report or complete end-to-end demo readiness evidence was found. |
+| M6 — Decision workbench | Complete (code/build; live E2E pending) | All seven workbench screens are wired to live `/api/v1` endpoints (no mock imports), `tsc --noEmit`, `eslint .`, `next build` (18/18 routes + standalone), and `82` M2.7/M5 backend contract tests pass. Uncommitted local M6 fixes and separate M7 auth-UI drafts await review; live browser-to-backend E2E click-through requires a running stack with the trained ML artifact. See [Phase 6 report](reports/phase-6/FRONTEND_WORKBENCH_REPORT.md). |
+| M7 — Hardening and demo readiness | Implementation complete; verification partly blocked locally | CI, clean-environment model generation, concurrent refresh harness coverage, tenant UUID non-disclosure regression coverage, demo guide, and final report are present. See the report for test evidence and host limitations. |
 
 No M1.3 milestone was identified in the current README or original roadmap, so this document does not assign it a status.
 
@@ -26,7 +26,7 @@ The original `docs/roadmap.md` describes this dependency sequence: M1 foundation
 
 ## Current development position
 
-On `main` (`e88b441`), M2–M5 backend modules and routes are merged and verified (`245 passed, 10 skipped` — skipped tests are live PostgreSQL 16 tests requiring `TEST_POSTGRES_URL`). M3 (`39` tests) and M4 (`29` tests) both satisfy their pipeline acceptance criteria on synthetic data while remaining clearly marked preliminary (`PRELIMINARY_NOT_PRODUCTION_READY`). M6 is partially present as a mock/local workbench; live frontend-to-backend integration and M7 demo readiness remain pending.
+The current checkout includes M2–M7 implementation and the existing uncommitted M6/auth UI work. M3 and M4 remain preliminary (`PRELIMINARY_NOT_PRODUCTION_READY`) and use synthetic data. The frontend TypeScript, ESLint, and production build have been run for this checkout. Backend and PostgreSQL 16 verification status, including the local Python/PostgreSQL version limits, is recorded in the [M7 final report](reports/phase-7/M7_FINAL_REPORT.md). Live browser-to-backend E2E and host RAM benchmarking have not been claimed.
 
 ## Architecture and detailed reports
 

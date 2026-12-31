@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
-import { Activity, Bell, ChevronDown, LayoutDashboard, Menu, MoreHorizontal, Sparkles, Users, X } from "lucide-react";
+import { Activity, Bell, ChevronDown, LayoutDashboard, LogIn, LogOut, Menu, MoreHorizontal, Sparkles, Users, X } from "lucide-react";
 import { API_BASE_URL, getHealth, getReady, listCampaigns } from "@/lib/api";
+import { useAuth } from "@/components/auth/auth-context";
 import { SearchBar } from "@/components/ui/search-bar";
 
 type BackendState = "checking" | "online" | "degraded" | "offline";
@@ -23,6 +24,7 @@ function Brand() {
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
+  const { user, logout } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [pointerInside, setPointerInside] = useState(false);
   const [keyboardFocusWithin, setKeyboardFocusWithin] = useState(false);
@@ -81,7 +83,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   }, [pathname]);
 
   useEffect(() => {
-    if (pathname === "/") return;
+    if (pathname === "/" || pathname === "/login" || pathname === "/register") return;
     let active = true;
     async function probe() {
       setBackendState("checking");
@@ -105,10 +107,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     }
     void probe();
     return () => { active = false; };
-  }, [pathname]);
+  }, [pathname, user]);
 
-  // The public marketing page has its own navigation and stays outside the workbench shell.
-  if (pathname === "/") return <>{children}</>;
+  // Public marketing and auth pages stay outside the workbench sidebar shell.
+  if (pathname === "/" || pathname === "/login" || pathname === "/register") return <>{children}</>;
 
   const canHover = () => window.matchMedia("(min-width: 761px) and (hover: hover) and (pointer: fine)").matches;
   const closeAfterPointerExit = (event: React.PointerEvent<HTMLElement>) => {
@@ -145,7 +147,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <div className="sidebar-bottom"><div className="profile-row"><div className="profile-avatar" aria-label="SpendWise account">SW</div><div className="profile-copy"><strong>SpendWise Workbench</strong><small>{statusLabel[backendState]}</small></div><MoreHorizontal size={18} aria-hidden="true" /></div></div>
     </aside>
     <div className="main-shell">
-      <header className="topbar"><div className="topbar-left"><button ref={menuButtonRef} type="button" className="icon-button menu-button" onClick={() => setMobileOpen(true)} aria-label="Open navigation" aria-expanded={mobileOpen} aria-controls="workspace-sidebar"><Menu size={21} /></button><div className="breadcrumb"><span>SpendWise-AI</span><span className="breadcrumb-slash">/</span><strong>{pageNames[pathname] ?? pathname.split("/").filter(Boolean).at(-1)?.replaceAll("-", " ") ?? "Workspace"}</strong></div></div><div className="topbar-actions"><SearchBar /><span className={`prov-badge ${backendState === "online" ? "prov-live" : "prov-preliminary"}`} title={API_BASE_URL} role="status">{statusLabel[backendState]}</span><button className="icon-button notification-button" aria-label="Notifications"><Bell size={18} /><i /></button><div className="header-divider" /><div className="header-profile"><span className="profile-avatar small">SW</span><span className="header-name">SpendWise</span><ChevronDown size={14} /></div></div></header>
+      <header className="topbar"><div className="topbar-left"><button ref={menuButtonRef} type="button" className="icon-button menu-button" onClick={() => setMobileOpen(true)} aria-label="Open navigation" aria-expanded={mobileOpen} aria-controls="workspace-sidebar"><Menu size={21} /></button><div className="breadcrumb"><span>SpendWise-AI</span><span className="breadcrumb-slash">/</span><strong>{pageNames[pathname] ?? pathname.split("/").filter(Boolean).at(-1)?.replaceAll("-", " ") ?? "Workspace"}</strong></div></div><div className="topbar-actions"><SearchBar /><span className={`prov-badge ${backendState === "online" ? "prov-live" : "prov-preliminary"}`} title={API_BASE_URL} role="status">{statusLabel[backendState]}</span><button className="icon-button notification-button" aria-label="Notifications"><Bell size={18} /><i /></button><div className="header-divider" />{user ? <button type="button" className="secondary-button btn-sm" onClick={() => void logout()} title={`Signed in as ${user.email}`}><LogOut size={13} /> Sign out</button> : <Link className="secondary-button btn-sm" href="/login"><LogIn size={13} /> Sign in</Link>}<div className="header-profile"><span className="profile-avatar small">{user ? user.full_name.slice(0, 2).toUpperCase() : "SW"}</span><span className="header-name">{user ? user.full_name : "SpendWise"}</span><ChevronDown size={14} /></div></div></header>
       <motion.div key={pathname} className="route-motion-content" initial={reduceMotion ? false : { opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: reduceMotion ? 0 : 0.24, ease: "easeOut" }}>{children}</motion.div>
     </div>
   </div>;

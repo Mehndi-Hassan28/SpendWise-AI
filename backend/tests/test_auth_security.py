@@ -340,18 +340,27 @@ def test_cross_brand_isolation_and_rbac(tmp_path: Path) -> None:
                 res_b_id = str(res_b.id)
 
             # Brand A cannot read/modify Brand B or its campaigns, participations, or results.
-            assert client.get(f"/api/v1/brands/{brand_b_id}", headers=hdr_a).status_code == 403
-            assert client.patch(f"/api/v1/brands/{brand_b_id}", json={"name": "Hijack"}, headers=hdr_a).status_code == 403
+            foreign_brand_get = client.get(f"/api/v1/brands/{brand_b_id}", headers=hdr_a)
+            missing_brand_get = client.get(f"/api/v1/brands/{uuid4()}", headers=hdr_a)
+            assert foreign_brand_get.status_code == missing_brand_get.status_code == 404
+            assert foreign_brand_get.json()["error"]["code"] == missing_brand_get.json()["error"]["code"]
+            assert client.patch(f"/api/v1/brands/{brand_b_id}", json={"name": "Hijack"}, headers=hdr_a).status_code == 404
             assert client.get("/api/v1/brands", headers=hdr_a).json()["total"] == 1
-            assert client.get(f"/api/v1/campaigns?brand_id={brand_b_id}", headers=hdr_a).status_code == 403
+            foreign_brand_filter = client.get(f"/api/v1/campaigns?brand_id={brand_b_id}", headers=hdr_a)
+            missing_brand_filter = client.get(f"/api/v1/campaigns?brand_id={uuid4()}", headers=hdr_a)
+            assert foreign_brand_filter.status_code == missing_brand_filter.status_code == 404
+            assert foreign_brand_filter.json()["error"]["code"] == missing_brand_filter.json()["error"]["code"]
             assert client.get("/api/v1/campaigns", headers=hdr_a).json()["total"] == 0
-            assert client.get(f"/api/v1/campaigns/{camp_b_id}", headers=hdr_a).status_code == 403
-            assert client.patch(f"/api/v1/campaigns/{camp_b_id}", json={"name": "Hijack"}, headers=hdr_a).status_code == 403
-            assert client.delete(f"/api/v1/campaigns/{camp_b_id}", headers=hdr_a).status_code == 403
-            assert client.get(f"/api/v1/campaigns/{camp_b_id}/participations", headers=hdr_a).status_code == 403
-            assert client.get(f"/api/v1/campaign-participations/{part_b_id}", headers=hdr_a).status_code == 403
-            assert client.get(f"/api/v1/campaigns/{camp_b_id}/results", headers=hdr_a).status_code == 403
-            assert client.get(f"/api/v1/campaign-results/{res_b_id}", headers=hdr_a).status_code == 403
+            foreign_campaign_get = client.get(f"/api/v1/campaigns/{camp_b_id}", headers=hdr_a)
+            missing_campaign_get = client.get(f"/api/v1/campaigns/{uuid4()}", headers=hdr_a)
+            assert foreign_campaign_get.status_code == missing_campaign_get.status_code == 404
+            assert foreign_campaign_get.json()["error"]["code"] == missing_campaign_get.json()["error"]["code"]
+            assert client.patch(f"/api/v1/campaigns/{camp_b_id}", json={"name": "Hijack"}, headers=hdr_a).status_code == 404
+            assert client.delete(f"/api/v1/campaigns/{camp_b_id}", headers=hdr_a).status_code == 404
+            assert client.get(f"/api/v1/campaigns/{camp_b_id}/participations", headers=hdr_a).status_code == 404
+            assert client.get(f"/api/v1/campaign-participations/{part_b_id}", headers=hdr_a).status_code == 404
+            assert client.get(f"/api/v1/campaigns/{camp_b_id}/results", headers=hdr_a).status_code == 404
+            assert client.get(f"/api/v1/campaign-results/{res_b_id}", headers=hdr_a).status_code == 404
 
             # Brand A cannot create a campaign claiming Brand B ownership.
             spoof = client.post(
@@ -371,7 +380,7 @@ def test_cross_brand_isolation_and_rbac(tmp_path: Path) -> None:
                     "end_date": "2026-12-10",
                 },
             )
-            assert spoof.status_code == 403
+            assert spoof.status_code == 404
 
             # Brand A can create and read its own campaign, and read shared creators (read-only).
             own_camp = client.post(

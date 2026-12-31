@@ -2,7 +2,7 @@
 
 An AI-powered **creator investment intelligence platform** designed to help brands evaluate creators, predict campaign performance, assess risks, and optimize influencer marketing budgets using machine learning, deterministic mathematical optimization, and grounded AI agents.
 
-> **Current Position:** Phase 5 (M5.1–M5.7) agent orchestration is implemented. Phase 3–4 predictions and optimization remain preliminary and synthetic; the frontend workbench is partial and uses illustrative data.
+> **Current Position:** M1–M7 implementation is in place for final review. M3–M4 outputs remain preliminary and synthetic. The M6 workbench uses the live API for its main screens; consult the M7 report for verification results and remaining environment limits.
 
 ---
 
@@ -25,7 +25,7 @@ SpendWise-AI turns creator marketing spend from guesswork into an auditable deci
 | **Frontend** | Next.js + TypeScript | Interactive dashboard, creator explorer, budget optimizer, and brief viewer |
 | **Backend** | FastAPI + Python 3.12 | Modular monolith REST API, validation, and orchestration |
 | **Database** | PostgreSQL 16 (SQLAlchemy 2.x, Psycopg 3, Alembic) | Relational store for creators, campaigns, metrics, runs, and audit records |
-| **ML Engine** | Scikit-learn + XGBoost | ROI/performance prediction, uncertainty estimation, and risk/anomaly scoring |
+| **ML Engine** | Scikit-learn | Preliminary performance prediction and risk scoring |
 | **Optimization** | Google OR-Tools | Deterministic MIP/CP-SAT budget allocation under hard constraints |
 | **AI Agents** | LangGraph | Stateful workflow orchestrating tool-grounded evaluation and executive briefs |
 | **LLM Integration** | Mock-first, provider-independent adapter | Deterministic offline fallback with pluggable external LLM providers |
@@ -52,7 +52,7 @@ The LLM never performs arithmetic or invents financial projections.
 SpendWise-AI/
 ├── .env.example          # Documented placeholder configuration
 ├── .gitignore            # Repo hygiene rules
-├── docker-compose.yml    # Local Compose stack (db, migrate, backend)
+├── docker-compose.yml    # Local Compose stack (PostgreSQL, migrate, backend, frontend)
 ├── README.md             # Project overview and local setup guide
 ├── docs/                 # Architecture, setup, requirements, roadmap, and reports
 │   ├── architecture/     # System architecture and ADRs
@@ -67,8 +67,9 @@ SpendWise-AI/
 │   ├── app/              # FastAPI app, core config/errors/middleware, db, schemas, API v1
 │   └── tests/            # Pytest unit and regression suite
 ├── frontend/             # Next.js + TypeScript workbench
-├── data/                 # Raw (gitignored) & synthetic seed data (planned: M2)
-└── scripts/              # Data generation & training utilities (planned: M2–M3)
+├── backend/data/         # Versioned synthetic seed data
+├── backend/models/       # Model metadata; artifact generated reproducibly when absent
+└── .github/workflows/    # Backend, PostgreSQL, frontend, and Compose CI
 ```
 
 ---
@@ -86,6 +87,8 @@ SpendWise-AI/
 - [Phase 6 frontend workbench report](docs/reports/phase-6/FRONTEND_WORKBENCH_REPORT.md)
 - [Phase 6 frontend testing report](docs/reports/phase-6/FINAL_TESTING_REPORT.md)
 - [Docker setup](docs/setup/DOCKER_SETUP.md)
+- [Five-minute demo script](docs/demo/DEMO_SCRIPT.md)
+- [M7 final report](docs/reports/phase-7/M7_FINAL_REPORT.md)
 - [Frontend data requirements](docs/requirements/FRONTEND_DATA_REQUIREMENTS.md)
 - [Optimization UI requirements](docs/requirements/OPTIMIZATION_UI_REQUIREMENTS.md)
 - [AI agent UI requirements](docs/requirements/AI_AGENT_UI_REQUIREMENTS.md)
@@ -125,7 +128,8 @@ docker compose up --build -d
 Startup order enforced by Compose:
 1. **`db`** (`postgres:16-alpine`) starts on an internal-only Docker network with a persistent named volume (`postgres_data`), tuned for low-RAM machines (`shared_buffers=64MB`, `work_mem=2MB`, `max_connections=30`, `mem_limit: 256m`). No host port is exposed by default.
 2. **`migrate`** (one-shot container using the backend image, non-root `appuser`, `restart: "no"`) waits for `db` to become healthy and runs `alembic -c alembic.ini upgrade head`.
-3. **`backend`** (FastAPI, non-root `appuser`, `BACKEND_WORKERS=1`, `mem_limit: 256m`) waits for `db` health and successful `migrate` completion, then binds **`127.0.0.1:8000`** only.
+3. **`backend`** (FastAPI, non-root `appuser`, `BACKEND_WORKERS=1`) waits for `db` health and successful `migrate` completion, then binds **`127.0.0.1:8000`** only.
+4. **`frontend`** (Next.js standalone server) waits for backend health and binds **`127.0.0.1:3000`** only.
 
 ### 3. Migration Behavior
 
@@ -174,9 +178,9 @@ PostgreSQL data is stored in the named Docker volume **`postgres_data`** and per
 
 > **Warning:** Running `docker compose down -v` permanently **deletes** the `postgres_data` volume and all local database data. Avoid `-v` unless you intentionally want a clean wipe.
 
-### 7. Running Backend Unit Tests
+### 7. Running checks
 
-Tests run cleanly without requiring a running PostgreSQL server:
+The backend test suite uses Python 3.12. It builds the deterministic creator model artifact automatically when absent:
 
 ```bash
 # Inside a pinned Python 3.12 container (no host Python dependency)
@@ -185,7 +189,7 @@ docker run --rm --user root \
   -w /workspace \
   -e PYTHONDONTWRITEBYTECODE=1 \
   spendwise-ai-backend:local \
-  sh -c "pip install --no-cache-dir -q -r requirements-dev.txt && pytest -v -o cache_dir=/tmp/pytest_cache"
+  sh -c "pip install --no-cache-dir -q -r requirements-dev.txt && python -m pytest -q -o cache_dir=/tmp/pytest_cache"
 ```
 
 Or with a local Python 3.12 virtual environment:
@@ -196,6 +200,8 @@ python3.12 -m venv .venv && source .venv/bin/activate
 pip install -r requirements-dev.txt
 pytest -v
 ```
+
+Frontend checks from `frontend/`: `npm ci`, `npm run typecheck`, `npm run lint`, and `npm run build`. For PostgreSQL integration tests, provide `TEST_POSTGRES_URL` pointing at an isolated disposable PostgreSQL 16 database whose name follows the safety rule (`test`, `test_*`, or `*_test`). Never point it at the local Compose data database.
 
 ---
 
@@ -208,15 +214,15 @@ pytest -v
 | M1.2 — Backend Foundation | Complete |
 | M1.4 — Database Foundation | Complete |
 | M1.5 — Infrastructure Integration | Complete (pending review) |
-| M2 — Data Layer & Calibrated Synthetic Dataset | Partial; domain schema/migration and synthetic fixture exist, while CRUD API completion is not documented |
+| M2 — Data Layer & Calibrated Synthetic Dataset | Complete; see [M2 report](docs/reports/phase-2/M2_FINAL_REPORT.md) |
 | M3.1–M3.7 — ML Performance & Risk Engine | Complete; preliminary and synthetic (see Phase 3 report) |
 | M4.1–M4.6 — Intelligent Budget Optimization | Complete; preliminary predictions and synthetic data (see Phase 4 report) |
 | M5.1–M5.7 — LangGraph Agent Orchestration | Complete; deterministic workflow and provider-independent mock adapter (see Phase 5 design report) |
-| M6 — Next.js Decision Workbench UI | Partial; screens and frontend checks are documented, backend workflow integration is not verified |
-| M7 — Hardening, Testing & Demo Readiness | Pending; no M7 final verification report found |
+| M6 — Next.js Decision Workbench UI | Implemented; live browser E2E remains environment-dependent |
+| M7 — Hardening, Testing & Demo Readiness | Implemented; see [M7 final report](docs/reports/phase-7/M7_FINAL_REPORT.md) for verified checks and blockers |
 
 ---
 
 ## Local Resource Notes
 
-Container images pin **`python:3.12-slim`**, **`postgres:16-alpine`**, and (in a later milestone) **`node:22-alpine`**. Each M1.5 service caps memory at `256m` (`db` + `backend` steady state comfortably fits within the `3.7 GiB` host RAM baseline).
+Container images use **`python:3.12-slim`**, **`postgres:16-alpine`**, and **`node:22-alpine`**. Compose includes memory limits for the database, backend, and frontend. The local full-stack RAM and browser E2E benchmarks are not claimed unless recorded as run in the M7 report.

@@ -1,33 +1,54 @@
 # Docker Setup
 
-The frontend can run as a standalone Next.js container using Node.js 22 LTS. The image uses a multi-stage build and runs the production server as a non-root user. It includes only the standalone server and static assets.
+The root Compose file starts PostgreSQL 16, applies Alembic migrations, then starts the FastAPI backend and Next.js frontend. The database is internal to the Compose network; the app ports bind to localhost.
 
-The frontend build runs a post-build packaging script that copies Next.js static assets into `.next/standalone`. This is required because Next.js standalone output does not include those assets by default. The local `npm start` command and Docker image both use the same standalone server layout.
+## Start the full stack
 
-## Build the frontend image
-
-From the repository root:
+Requirements: Docker Engine and Docker Compose v2, plus the repository checkout.
 
 ```bash
-docker build -t spendwise-ai-frontend ./frontend
+cp .env.example .env
 ```
 
-## Run the container
+Replace `APP_SECRET_KEY`, `POSTGRES_PASSWORD`, and the matching password in `DATABASE_URL` with local values. Keep `.env` private. Then run:
 
 ```bash
-docker run --rm --name spendwise-ai-frontend -p 3000:3000 --env-file ./frontend/.env.example spendwise-ai-frontend
+docker compose config --quiet
+docker compose up --build -d
+docker compose ps
 ```
 
-Open [http://localhost:3000](http://localhost:3000). Stop the container with `Ctrl+C`.
+Open `http://localhost:3000` for the frontend. The API liveness and readiness endpoints are `http://localhost:8000/api/v1/health` and `http://localhost:8000/api/v1/ready`. The one-shot `migrate` service runs before the backend becomes healthy. Synthetic data is not automatically inserted into the database; use the seed command below when a populated catalog is needed.
 
-The example environment file only configures the Next.js server port and bind address. It contains no secrets or backend URL. The frontend remains mock-data-only.
+## Seed reproducible synthetic data
 
-## Docker Compose
+```bash
+docker compose exec backend python -m app.db.seed
+```
 
-There is no Compose configuration or backend service in this repository, so this setup uses `docker build` and `docker run` without adding an orchestration file. The frontend image can be added to a future Compose stack alongside backend services when those are implemented.
+The seed generator uses the configured `RANDOM_SEED`, `SEED_VERSION`, and `DATASET_AS_OF` values. It is idempotent for the same seed identity.
 
-## Files
+## Useful commands
 
-- `../../frontend/Dockerfile` — Node 22 multi-stage production image.
-- `../../frontend/.dockerignore` — excludes Git metadata, local dependencies/build output, and environment files from the build context (except `.env.example`).
-- `../../frontend/.env.example` — non-secret runtime configuration for the container.
+```bash
+docker compose logs -f backend
+docker compose logs migrate
+docker compose ps
+docker compose down
+```
+
+`docker compose down` preserves the named PostgreSQL data volume. Do not add `-v` when you need to preserve local data. This project’s automated PostgreSQL tests use a separate disposable database and never require the Compose volume.
+
+## Frontend by itself
+
+```bash
+cd frontend
+npm ci
+npm run dev
+```
+
+Set `NEXT_PUBLIC_API_BASE_URL` in `frontend/.env.local` when the backend uses a non-default address. The production frontend image and the Compose stack use the standalone Next.js output.
+
+## Backend checks
+
+The backend tests use Python 3.12. Install `backend/requirements-dev.txt`, then run `python -m pytest -q` from `backend/`. Tests generate the deterministic creator model artifact automatically if it is absent. PostgreSQL integration tests require `TEST_POSTGRES_URL` to point to a disposable database named `test`, prefixed with `test_`, or suffixed with `_test`; see the demo and CI instructions for examples.

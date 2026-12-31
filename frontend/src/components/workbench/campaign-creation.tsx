@@ -33,6 +33,7 @@ function todayIso(offsetDays = 0): string {
 
 export function CampaignCreation() {
   const [brands, setBrands] = useState<Brand[]>([]);
+  const [totalBrands, setTotalBrands] = useState(0);
   const [loadingBrands, setLoadingBrands] = useState(true);
   const [brandLoadError, setBrandLoadError] = useState<string | null>(null);
 
@@ -70,6 +71,7 @@ export function CampaignCreation() {
     try {
       const page = await listBrands({ limit: 100, sort_by: "name", sort_order: "asc" });
       setBrands(page.items);
+      setTotalBrands(page.total);
       if (page.items.length > 0) {
         setBrandId((prev) => prev || page.items[0].id);
       } else {
@@ -98,6 +100,15 @@ export function CampaignCreation() {
       setBrandFormError("Provide a valid lowercase slug.");
       return;
     }
+    let parsedBrandBudget: string | null = null;
+    if (brandBudget.trim()) {
+      const num = Number.parseFloat(brandBudget.trim());
+      if (!Number.isFinite(num) || num <= 0) {
+        setBrandFormError("Typical monthly budget must be a positive USD amount.");
+        return;
+      }
+      parsedBrandBudget = num.toFixed(2);
+    }
     setCreatingBrand(true);
     try {
       const created = await createBrand({
@@ -106,9 +117,10 @@ export function CampaignCreation() {
         industry: brandIndustry.trim(),
         primary_region: brandRegion.trim(),
         brand_safety_tier: brandSafety,
-        typical_monthly_budget_usd: brandBudget.trim() ? Number(brandBudget).toFixed(2) : null,
+        typical_monthly_budget_usd: parsedBrandBudget,
       });
       setBrands((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
+      setTotalBrands((prev) => prev + 1);
       setBrandId(created.id);
       setBrandName("");
       setBrandSlug("");
@@ -332,6 +344,14 @@ export function CampaignCreation() {
             {formError && (
               <div style={{ marginTop: 12 }}>
                 <ErrorState title="Could not create campaign" message={formError} />
+              </div>
+            )}
+
+            {totalBrands > brands.length && (
+              <div className="banner-info" style={{ marginTop: 12, marginBottom: 0 }}>
+                <span>
+                  Showing the first {brands.length} of {totalBrands} brands in the dropdown.
+                </span>
               </div>
             )}
 

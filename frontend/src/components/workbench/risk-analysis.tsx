@@ -61,8 +61,11 @@ export function RiskAnalysis() {
   const initialCreatorsParam = searchParams.get("creators") ?? "";
 
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [totalCampaigns, setTotalCampaigns] = useState(0);
   const [bundles, setBundles] = useState<CreatorBundle[]>([]);
+  const [totalCreators, setTotalCreators] = useState(0);
   const [evalSummary, setEvalSummary] = useState<ModelEvaluationSummary | null>(null);
+  const [evalError, setEvalError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -87,6 +90,8 @@ export function RiskAnalysis() {
         listCreators({ is_active: true, limit: 30, sort_by: "display_name", sort_order: "asc" }),
       ]);
       setCampaigns(campRes.items);
+      setTotalCampaigns(campRes.total);
+      setTotalCreators(creatorRes.total);
       const activeCampId =
         selectedCampaignId && campRes.items.some((c) => c.id === selectedCampaignId)
           ? selectedCampaignId
@@ -122,10 +127,12 @@ export function RiskAnalysis() {
         setSelectedCreatorIds(loadedBundles.slice(0, 3).map((b) => b.creator.id));
       }
 
+      setEvalError(null);
       try {
         setEvalSummary(await getEvaluationSummary());
-      } catch {
+      } catch (err) {
         setEvalSummary(null);
+        setEvalError(getErrorMessage(err));
       }
     } catch (err) {
       setLoadError(getErrorMessage(err));
@@ -153,6 +160,8 @@ export function RiskAnalysis() {
 
   async function runAnalysis() {
     setRunError(null);
+    setPrediction(null);
+    setRisk(null);
     const chosen = bundles.filter((b) => selectedCreatorIds.includes(b.creator.id));
     if (chosen.length === 0) {
       setRunError("Select at least one creator with an active platform profile.");
@@ -177,12 +186,26 @@ export function RiskAnalysis() {
       return;
     }
 
+    const budgetText = budgetOverride.trim();
+    const parsedBudget = budgetText === "" ? Number.NaN : Number.parseFloat(budgetText);
+    if (!Number.isFinite(parsedBudget) || parsedBudget <= 0) {
+      setRunError("Enter a positive finite campaign budget (USD).");
+      return;
+    }
+
+    const riskText = riskCeilingOverride.trim();
+    const parsedRiskCeiling = riskText === "" ? Number.NaN : Number.parseFloat(riskText);
+    if (!Number.isFinite(parsedRiskCeiling) || parsedRiskCeiling < 0 || parsedRiskCeiling > 1) {
+      setRunError("Enter a valid risk ceiling between 0 and 1 (inclusive).");
+      return;
+    }
+
     const totalFees = creatorsInput.reduce((s, c) => s + (c.agreed_fee_usd ?? 0), 0);
     const payload: CampaignPredictionRequest = {
       campaign: {
         campaign_id: selectedCampaign?.external_key ?? "ad-hoc-analysis",
-        budget_usd: Math.max(1, Number.parseFloat(budgetOverride) || 15000),
-        risk_ceiling: Math.min(1, Math.max(0, Number.parseFloat(riskCeilingOverride) || 0.35)),
+        budget_usd: parsedBudget,
+        risk_ceiling: parsedRiskCeiling,
         duration_days: selectedCampaign ? campaignDurationDays(selectedCampaign) : 30,
         start_date: selectedCampaign?.start_date ?? null,
         end_date: selectedCampaign?.end_date ?? null,
@@ -308,8 +331,16 @@ export function RiskAnalysis() {
 
             <div style={{ marginTop: 14 }}>
               <div className="table-muted" style={{ marginBottom: 8 }}>
-                Select creators ({selectedCreatorIds.length} selected):
+                Select creators ({selectedCreatorIds.length} selected · showing {bundles.length} of {totalCreators} active):
               </div>
+              {(bundles.length < totalCreators || campaigns.length < totalCampaigns) && (
+                <div className="banner-info" style={{ marginBottom: 8 }}>
+                  <AlertTriangle size={14} aria-hidden="true" />
+                  <span>
+                    Loaded {campaigns.length}/{totalCampaigns} campaigns and the first {bundles.length}/{totalCreators} active creators. Manage the full catalog in Creator Discovery.
+                  </span>
+                </div>
+              )}
               {bundles.length === 0 ? (
                 <EmptyState title="No active creators found" description="Add creators and profiles in Creator Discovery first." />
               ) : (
@@ -469,7 +500,7 @@ export function RiskAnalysis() {
             </>
           )}
 
-          {evalSummary && (
+          {evalSummary ? (
             <section className="panel">
               <div className="card-heading">
                 <div>
@@ -520,7 +551,13 @@ export function RiskAnalysis() {
                 </ul>
               )}
             </section>
-          )}
+          ) : evalError ? (
+            <ErrorState
+              title="Model evaluation summary unavailable"
+              message={evalError}
+              onRetry={() => void loadData()}
+            />
+          ) : null}
         </div>
       )}
     </main>

@@ -13,7 +13,7 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
 from app.core.config import Settings
-from app.core.errors import ForbiddenError, UnauthorizedError
+from app.core.errors import ForbiddenError, NotFoundError, UnauthorizedError
 from app.core.rate_limit import rate_limit_dependency
 from app.core.security import decode_token
 from app.db.dependencies import get_db
@@ -157,6 +157,6 @@ def require_admin(
 
 
 def assert_brand_access(principal: AuthenticatedPrincipal, brand_id: UUID) -> None:
-    """Block cross-brand access for ``brand``-role principals."""
+    """Hide whether a foreign brand UUID exists from ``brand`` principals."""
     if principal.auth_enforced and principal.role == "brand" and principal.brand_id != brand_id:
-        raise ForbiddenError("You do not have access to this brand's resources.")
+        raise NotFoundError("Resource not found.")

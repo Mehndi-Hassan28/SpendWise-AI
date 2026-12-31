@@ -65,6 +65,7 @@ export function CreatorDiscovery() {
   const [activeCreator, setActiveCreator] = useState<CreatorDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [snapshotsByProfile, setSnapshotsByProfile] = useState<Record<string, MetricSnapshot[]>>({});
+  const [snapshotTotalsByProfile, setSnapshotTotalsByProfile] = useState<Record<string, number>>({});
   const [predictionByProfile, setPredictionByProfile] = useState<Record<string, CreatorPredictionResponse>>({});
   const [predictingId, setPredictingId] = useState<string | null>(null);
 
@@ -140,10 +141,11 @@ export function CreatorDiscovery() {
             sort_by: "captured_at",
             sort_order: "desc",
           });
-          return [p.id, res.items] as const;
+          return [p.id, res.items, res.total] as const;
         }),
       );
-      setSnapshotsByProfile(Object.fromEntries(snapEntries));
+      setSnapshotsByProfile(Object.fromEntries(snapEntries.map(([id, items]) => [id, items])));
+      setSnapshotTotalsByProfile(Object.fromEntries(snapEntries.map(([id, , snapTotal]) => [id, snapTotal])));
     } catch (err) {
       setActionError(getErrorMessage(err));
     } finally {
@@ -675,7 +677,9 @@ export function CreatorDiscovery() {
 
                       {snaps.length > 0 && (
                         <div style={{ marginTop: 10 }}>
-                          <small className="table-muted">Recent snapshots ({snaps.length}) — append-only</small>
+                          <small className="table-muted">
+                            Showing {Math.min(4, snaps.length)} of {snapshotTotalsByProfile[profile.id] ?? snaps.length} snapshot(s) — append-only
+                          </small>
                           <div className="data-table-scroll" style={{ marginTop: 4 }}>
                             <table className="data-table">
                               <thead>

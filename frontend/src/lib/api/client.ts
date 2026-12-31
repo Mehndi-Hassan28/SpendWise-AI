@@ -1,27 +1,71 @@
-import type { ApiErrorDetail, ApiErrorEnvelope } from "@/lib/api/types";
+import type { ApiErrorDetail, ApiErrorEnvelope, AuthTokenResponse } from "@/lib/api/types";
 
 export const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000/api/v1"
 ).replace(/\/+$/, "");
 
 const ACCESS_TOKEN_KEY = "spendwise_access_token";
+const REFRESH_TOKEN_KEY = "spendwise_refresh_token";
 
-export function getStoredAccessToken(): string | null {
+type AuthInvalidatedListener = () => void;
+const authInvalidatedListeners = new Set<AuthInvalidatedListener>();
+let refreshInFlight: Promise<boolean> | null = null;
+
+function readStorage(key: string): string | null {
   if (typeof window === "undefined") return null;
   try {
-    return window.localStorage.getItem(ACCESS_TOKEN_KEY);
+    return window.localStorage.getItem(key);
   } catch {
     return null;
   }
 }
 
-export function setStoredAccessToken(token: string | null): void {
+function writeStorage(key: string, value: string | null): void {
   if (typeof window === "undefined") return;
   try {
-    if (token) window.localStorage.setItem(ACCESS_TOKEN_KEY, token);
-    else window.localStorage.removeItem(ACCESS_TOKEN_KEY);
+    if (value) window.localStorage.setItem(key, value);
+    else window.localStorage.removeItem(key);
   } catch {
     // Ignore storage errors in restricted browser contexts.
+  }
+}
+
+export function getStoredAccessToken(): string | null {
+  return readStorage(ACCESS_TOKEN_KEY);
+}
+
+export function setStoredAccessToken(token: string | null): void {
+  writeStorage(ACCESS_TOKEN_KEY, token);
+}
+
+export function getStoredRefreshToken(): string | null {
+  return readStorage(REFRESH_TOKEN_KEY);
+}
+
+export function setStoredRefreshToken(token: string | null): void {
+  writeStorage(REFRESH_TOKEN_KEY, token);
+}
+
+export function setStoredAuthTokens(tokens: Pick<AuthTokenResponse, "access_token" | "refresh_token">): void {
+  setStoredAccessToken(tokens.access_token);
+  setStoredRefreshToken(tokens.refresh_token);
+}
+
+export function clearStoredAuthTokens(): void {
+  setStoredAccessToken(null);
+  setStoredRefreshToken(null);
+}
+
+export function onAuthInvalidated(listener: AuthInvalidatedListener): () => void {
+  authInvalidatedListeners.add(listener);
+  return () => {
+    authInvalidatedListeners.delete(listener);
+  };
+}
+
+function notifyAuthInvalidated(): void {
+  for (const listener of authInvalidatedListeners) {
+    listener();
   }
 }
 
@@ -69,6 +113,52 @@ function buildUrl(path: string, query?: QueryParams): string {
   return qs ? `${url}?${qs}` : url;
 }
 
+const NON_REFRESHABLE_PATHS = new Set([
+  "/auth/login",
+  "/auth/register",
+  "/auth/refresh",
+  "/auth/logout",
+]);
+
+async function attemptTokenRefresh(): Promise<boolean> {
+  const refreshToken = getStoredRefreshToken();
+  if (!refreshToken) return false;
+  if (refreshInFlight) return refreshInFlight;
+
+  refreshInFlight = (async () => {
+    try {
+      const response = await fetch(buildUrl("/auth/refresh"), {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+        cache: "no-store",
+      });
+      if (!response.ok) {
+        clearStoredAuthTokens();
+        notifyAuthInvalidated();
+        return false;
+      }
+      const data = (await response.json()) as Partial<AuthTokenResponse>;
+      if (!data.access_token || !data.refresh_token) {
+        clearStoredAuthTokens();
+        notifyAuthInvalidated();
+        return false;
+      }
+      setStoredAuthTokens({
+        access_token: data.access_token,
+        refresh_token: data.refresh_token,
+      });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+
+  return refreshInFlight;
+}
+
 export async function apiRequest<T>(
   path: string,
   options: {
@@ -77,9 +167,18 @@ export async function apiRequest<T>(
     body?: unknown;
     timeoutMs?: number;
     signal?: AbortSignal;
+    skipAuthRefresh?: boolean;
   } = {},
 ): Promise<T> {
-  const { method = "GET", query, body, timeoutMs = 30_000, signal } = options;
+  const {
+    method = "GET",
+    query,
+    body,
+    timeoutMs = 30_000,
+    signal,
+    skipAuthRefresh = false,
+  } = options;
+  const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
 
@@ -98,13 +197,28 @@ export async function apiRequest<T>(
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }
-    const response = await fetch(buildUrl(path, query), {
+    const response = await fetch(buildUrl(normalizedPath, query), {
       method,
       headers: Object.keys(headers).length > 0 ? headers : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined,
       cache: "no-store",
       signal: controller.signal,
     });
+
+    if (
+      response.status === 401 &&
+      !skipAuthRefresh &&
+      !NON_REFRESHABLE_PATHS.has(normalizedPath) &&
+      getStoredRefreshToken()
+    ) {
+      const refreshed = await attemptTokenRefresh();
+      if (refreshed) {
+        return apiRequest<T>(normalizedPath, {
+          ...options,
+          skipAuthRefresh: true,
+        });
+      }
+    }
 
     if (response.status === 204) {
       return undefined as T;

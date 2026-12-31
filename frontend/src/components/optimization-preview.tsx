@@ -58,7 +58,9 @@ export function OptimizationPreview() {
   const initialCreatorsParam = searchParams.get("creators") ?? "";
 
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [totalCampaigns, setTotalCampaigns] = useState(0);
   const [bundles, setBundles] = useState<CreatorBundle[]>([]);
+  const [totalCreators, setTotalCreators] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -85,6 +87,8 @@ export function OptimizationPreview() {
   const [plan, setPlan] = useState<CreatorAllocationPlan | null>(null);
   const [scenarioSet, setScenarioSet] = useState<AlternativeScenarioSet | null>(null);
   const [comparison, setComparison] = useState<ScenarioComparisonResult | null>(null);
+  const [comparisonError, setComparisonError] = useState<string | null>(null);
+  const [retryingCompare, setRetryingCompare] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -95,6 +99,8 @@ export function OptimizationPreview() {
         listCreators({ is_active: true, limit: 40, sort_by: "display_name", sort_order: "asc" }),
       ]);
       setCampaigns(campRes.items);
+      setTotalCampaigns(campRes.total);
+      setTotalCreators(creatorRes.total);
       const activeCampId =
         selectedCampaignId && campRes.items.some((c) => c.id === selectedCampaignId)
           ? selectedCampaignId
@@ -172,6 +178,41 @@ export function OptimizationPreview() {
       return null;
     }
 
+    const budgetText = budgetUsd.trim();
+    const parsedBudget = budgetText === "" ? Number.NaN : Number.parseFloat(budgetText);
+    if (!Number.isFinite(parsedBudget) || parsedBudget <= 0) {
+      setErrorMsg("Enter a positive finite total budget (USD).");
+      return null;
+    }
+
+    const minText = minCreators.trim();
+    const parsedMinCreators = minText === "" ? 1 : Number(minText);
+    if (!Number.isInteger(parsedMinCreators) || parsedMinCreators < 1) {
+      setErrorMsg("Minimum creators must be a whole integer of at least 1.");
+      return null;
+    }
+
+    const maxText = maxCreators.trim();
+    const parsedMaxCreators = maxText === "" ? null : Number(maxText);
+    if (parsedMaxCreators !== null && (!Number.isInteger(parsedMaxCreators) || parsedMaxCreators < parsedMinCreators)) {
+      setErrorMsg("Maximum creators must be a whole integer greater than or equal to minimum creators.");
+      return null;
+    }
+
+    const riskText = maxRiskScore.trim();
+    const parsedMaxRisk = riskText === "" ? null : Number.parseFloat(riskText);
+    if (parsedMaxRisk !== null && (!Number.isFinite(parsedMaxRisk) || parsedMaxRisk < 0 || parsedMaxRisk > 1)) {
+      setErrorMsg("Max risk score must be between 0 and 1 (inclusive).");
+      return null;
+    }
+
+    const shareText = maxShare.trim();
+    const parsedMaxShare = shareText === "" ? null : Number.parseFloat(shareText);
+    if (parsedMaxShare !== null && (!Number.isFinite(parsedMaxShare) || parsedMaxShare < 0.05 || parsedMaxShare > 1)) {
+      setErrorMsg("Max budget share per creator must be between 0.05 and 1.");
+      return null;
+    }
+
     const anySynthetic =
       (selectedCampaign?.is_synthetic ?? false) || candidates.some((c) => c.is_synthetic);
 
@@ -181,15 +222,13 @@ export function OptimizationPreview() {
       target_region: selectedCampaign?.target_region ?? "US",
       optimization_objective: objective,
       constraints: {
-        total_budget_usd: Math.max(1, Number.parseFloat(budgetUsd) || 15000),
+        total_budget_usd: parsedBudget,
         currency: "USD",
-        min_creators: Math.max(1, Number.parseInt(minCreators, 10) || 1),
-        max_creators: maxCreators.trim() ? Math.max(1, Number.parseInt(maxCreators, 10)) : null,
-        max_risk_score: maxRiskScore.trim() ? Math.min(1, Math.max(0, Number.parseFloat(maxRiskScore))) : null,
+        min_creators: parsedMinCreators,
+        max_creators: parsedMaxCreators,
+        max_risk_score: parsedMaxRisk,
         max_risk_level: maxRiskLevel || null,
-        max_budget_share_per_creator: maxShare.trim()
-          ? Math.min(1, Math.max(0.05, Number.parseFloat(maxShare)))
-          : null,
+        max_budget_share_per_creator: parsedMaxShare,
         allowed_platforms: allowedPlatforms.length > 0 ? allowedPlatforms : null,
         require_active: true,
         exclude_suspicious_spike: excludeSpike,
@@ -226,8 +265,23 @@ export function OptimizationPreview() {
     }
   }
 
+  async function runComparison(targetScenarios: AlternativeScenarioSet) {
+    setComparisonError(null);
+    setRetryingCompare(true);
+    try {
+      const cmpRes = await compareScenarios(targetScenarios);
+      setComparison(cmpRes.result);
+    } catch (err) {
+      setComparison(null);
+      setComparisonError(getErrorMessage(err));
+    } finally {
+      setRetryingCompare(false);
+    }
+  }
+
   async function handleScenarios() {
     setErrorMsg(null);
+    setComparisonError(null);
     setInfeasibleDetails([]);
     const problem = buildProblem();
     if (!problem) return;
@@ -237,14 +291,13 @@ export function OptimizationPreview() {
       const scenRes = await generateScenarios(problem);
       setScenarioSet(scenRes.result);
       if (scenRes.result.scenarios.length > 0) {
-        try {
-          const cmpRes = await compareScenarios(scenRes.result);
-          setComparison(cmpRes.result);
-        } catch {
-          setComparison(null);
-        }
+        await runComparison(scenRes.result);
+      } else {
+        setComparison(null);
       }
     } catch (err) {
+      setScenarioSet(null);
+      setComparison(null);
       setErrorMsg(getErrorMessage(err));
     } finally {
       setRunningScenarios(false);
@@ -263,9 +316,12 @@ export function OptimizationPreview() {
     );
   }
 
+  const planTotalBudget = plan
+    ? plan.summary.total_spending_usd + plan.summary.remaining_budget_usd
+    : 0;
   const utilizationPct =
-    plan && Number.parseFloat(budgetUsd) > 0
-      ? Math.min(100, (plan.summary.total_spending_usd / Number.parseFloat(budgetUsd)) * 100)
+    plan && planTotalBudget > 0
+      ? Math.min(100, (plan.summary.total_spending_usd / planTotalBudget) * 100)
       : 0;
 
   return (
@@ -384,7 +440,17 @@ export function OptimizationPreview() {
             </div>
 
             <div style={{ marginTop: 12 }}>
-              <span className="table-muted">Candidate creators ({selectedCreatorIds.length}/{bundles.length}):</span>
+              <span className="table-muted">
+                Candidate creators ({selectedCreatorIds.length} selected · showing {bundles.length} of {totalCreators} active):
+              </span>
+              {(bundles.length < totalCreators || campaigns.length < totalCampaigns) && (
+                <div className="banner-info" style={{ marginTop: 8, marginBottom: 4 }}>
+                  <AlertTriangle size={14} aria-hidden="true" />
+                  <span>
+                    Loaded {campaigns.length}/{totalCampaigns} campaigns and the first {bundles.length}/{totalCreators} active creators. Filter or review your roster in Creator Discovery to include additional creators.
+                  </span>
+                </div>
+              )}
               <div className="chip-row" style={{ marginTop: 6 }}>
                 {bundles.map((b) => (
                   <label
@@ -531,7 +597,8 @@ export function OptimizationPreview() {
                     <thead>
                       <tr>
                         <th>Scenario</th>
-                        <th>Status</th>
+                        <th>Scenario Status</th>
+                        <th>Solver</th>
                         <th>Creators</th>
                         <th>Spend</th>
                         <th>Exp. Impr.</th>
@@ -540,9 +607,10 @@ export function OptimizationPreview() {
                       </tr>
                     </thead>
                     <tbody>
-                      {scenarioSet.scenarios.map((s) => (
-                        <tr key={s.scenario_id}>
-                          <td><strong>{s.label ?? s.scenario_id}</strong></td>
+                      {scenarioSet.scenarios.map((s, idx) => (
+                        <tr key={`${s.scenario_name}-${idx}`}>
+                          <td><strong>{s.scenario_name}</strong></td>
+                          <td>{s.status}</td>
                           <td>{s.solver_status}</td>
                           <td>{s.summary.selected_creator_count}</td>
                           <td>{formatUsd(s.summary.total_spending_usd)}</td>
@@ -555,9 +623,47 @@ export function OptimizationPreview() {
                   </table>
                 </div>
               )}
-              {comparison?.summary && (
-                <div className="banner-info" style={{ marginTop: 12, marginBottom: 0 }}>
-                  <span>{comparison.summary}</span>
+              {comparisonError && (
+                <div style={{ marginTop: 12 }}>
+                  <ErrorState
+                    title="Scenario comparison failed"
+                    message={comparisonError}
+                    onRetry={retryingCompare ? undefined : () => void runComparison(scenarioSet)}
+                  />
+                </div>
+              )}
+              {comparison && (
+                <div style={{ marginTop: 12 }} className="section-stack">
+                  <div className="banner-info" style={{ marginBottom: 0 }}>
+                    <span>
+                      <strong>Comparison baseline:</strong> {comparison.baseline_scenario_name ?? "None"} ·{" "}
+                      {comparison.metric_comparisons.length} scenario(s) compared
+                      {comparison.prediction_label ? ` (${comparison.prediction_label.replaceAll("_", " ")})` : ""}.
+                    </span>
+                  </div>
+                  {comparison.objective_rankings.length > 0 && (
+                    <div className="chip-row">
+                      {comparison.objective_rankings.map((rank) => (
+                        <span key={rank.objective} className="chip">
+                          <strong>{rank.metric.replaceAll("_", " ")}:</strong>{" "}
+                          {rank.strongest_scenario_names.length > 0
+                            ? rank.strongest_scenario_names.join(", ")
+                            : "no eligible scenario"}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                  {comparison.warnings.length > 0 && (
+                    <ul className="list-clean">
+                      {comparison.warnings.map((w, i) => (
+                        <li key={i}>
+                          {typeof w === "string"
+                            ? w
+                            : `${w.code ? `${w.code}: ` : ""}${w.message ?? "Comparison warning"}`}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               )}
             </section>

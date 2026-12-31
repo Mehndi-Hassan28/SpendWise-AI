@@ -93,8 +93,11 @@ export function CampaignPerformance() {
 
   // Selected campaign detail data
   const [participations, setParticipations] = useState<CampaignParticipation[]>([]);
+  const [totalParticipations, setTotalParticipations] = useState(0);
   const [results, setResults] = useState<CampaignResult[]>([]);
+  const [totalResults, setTotalResults] = useState(0);
   const [creatorCatalog, setCreatorCatalog] = useState<CreatorDetail[]>([]);
+  const [totalCreatorCatalog, setTotalCreatorCatalog] = useState(0);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
@@ -180,7 +183,10 @@ export function CampaignPerformance() {
         listCreators({ is_active: true, limit: 50 }),
       ]);
       setParticipations(partRes.items);
+      setTotalParticipations(partRes.total);
       setResults(resRes.items);
+      setTotalResults(resRes.total);
+      setTotalCreatorCatalog(creatorsPage.total);
       setResPartId((prev) =>
         prev && partRes.items.some((p) => p.id === prev) ? prev : partRes.items[0]?.id ?? "",
       );
@@ -261,12 +267,22 @@ export function CampaignPerformance() {
     if (!selectedCampaign) return;
     setActionError(null);
     setActionNotice(null);
+    const parsedBudget = Number.parseFloat(editBudget.trim());
+    if (!Number.isFinite(parsedBudget) || parsedBudget <= 0) {
+      setActionError("Campaign budget must be a positive USD amount.");
+      return;
+    }
+    const parsedRiskCeiling = Number.parseFloat(editRiskCeiling.trim());
+    if (!Number.isFinite(parsedRiskCeiling) || parsedRiskCeiling < 0 || parsedRiskCeiling > 1) {
+      setActionError("Risk ceiling must be between 0 and 1 (inclusive).");
+      return;
+    }
     setSavingCampaign(true);
     try {
       const updated = await updateCampaign(selectedCampaign.id, {
         status: editStatus,
-        budget_usd: Number(editBudget).toFixed(2),
-        risk_ceiling: Number(editRiskCeiling).toFixed(4),
+        budget_usd: parsedBudget.toFixed(2),
+        risk_ceiling: parsedRiskCeiling.toFixed(4),
         notes: editNotes.trim() || null,
       });
       setCampaigns((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
@@ -626,10 +642,17 @@ export function CampaignPerformance() {
                 <section className="panel">
                   <div className="card-heading">
                     <div>
-                      <h2>Participations ({participations.length})</h2>
+                      <h2>Participations ({participations.length}{totalParticipations > participations.length ? ` of ${totalParticipations}` : ""})</h2>
                       <p>Assign active creators &amp; optional pre-campaign baseline snapshots.</p>
                     </div>
                   </div>
+                  {(participations.length < totalParticipations || creatorCatalog.length < totalCreatorCatalog || results.length < totalResults) && (
+                    <div className="banner-info" style={{ marginTop: 8, marginBottom: 8 }}>
+                      <span>
+                        Loaded {participations.length}/{totalParticipations} participations, {results.length}/{totalResults} results, and {creatorCatalog.length}/{totalCreatorCatalog} active creators.
+                      </span>
+                    </div>
+                  )}
                   {participations.length === 0 ? (
                     <EmptyState title="No creators assigned" description="Add an active creator below to build this campaign roster." />
                   ) : (

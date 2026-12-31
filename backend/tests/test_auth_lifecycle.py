@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import threading
 from uuid import uuid4
@@ -241,23 +242,22 @@ def test_concurrent_refresh_allows_only_one_winner(tmp_path: Path) -> None:
             tokens = _register(client, email="race@example.com")
             raw_refresh = tokens["refresh_token"]
 
-        statuses: list[int] = []
-        status_lock = threading.Lock()
         barrier = threading.Barrier(2)
 
-        def _worker():
+        def _worker() -> int:
+            # Synchronize before TestClient creates its per-thread event loop. This
+            # keeps client startup out of the concurrency gate and prevents the
+            # harness itself from breaking the barrier during slow app startup.
+            barrier.wait(timeout=15)
             with TestClient(app) as c:
-                barrier.wait(timeout=5)
                 resp = c.post("/api/v1/auth/refresh", json={"refresh_token": raw_refresh})
-                with status_lock:
-                    statuses.append(resp.status_code)
+                return resp.status_code
 
-        t1 = threading.Thread(target=_worker)
-        t2 = threading.Thread(target=_worker)
-        t1.start()
-        t2.start()
-        t1.join(timeout=10)
-        t2.join(timeout=10)
+        # Futures surface worker exceptions and timeouts instead of silently leaving
+        # an incomplete status list when a TestClient thread fails.
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(_worker) for _ in range(2)]
+            statuses = [future.result(timeout=15) for future in futures]
 
         # At most one concurrent rotation may succeed; a second must fail with 401.
         assert statuses.count(200) == 1

@@ -12,6 +12,20 @@ from app.core.config import Settings
 from app.main import create_app
 
 
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Build the pinned synthetic model artifact when a clean checkout lacks it."""
+    from app.ml.creator_model import (
+        DEFAULT_MODEL_PATH,
+        DEFAULT_METADATA_PATH,
+        save_creator_model,
+        train_creator_model,
+    )
+
+    if not DEFAULT_MODEL_PATH.is_file():
+        bundle = train_creator_model()
+        save_creator_model(bundle, model_path=DEFAULT_MODEL_PATH, metadata_path=DEFAULT_METADATA_PATH)
+
+
 @pytest.fixture
 def test_settings() -> Settings:
     """Return isolated Settings suitable for unit and API tests."""
