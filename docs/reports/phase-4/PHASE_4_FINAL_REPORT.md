@@ -24,7 +24,7 @@ Registered endpoints under the default `/api/v1` prefix:
 - `POST /optimization/scenarios`
 - `POST /optimization/compare`
 
-Health, readiness, and existing ML routes remain registered. There are no domain HTTP routes in the current backend; domain model and database behavior are covered by the existing backend tests.
+Health, readiness, auth, domain CRUD (brands, creators, profiles, snapshots, campaigns, participations, results), ML, optimization, and agent routes are all registered under `/api/v1`. All three `/api/v1/optimization/*` endpoints enforce `get_current_principal` authentication (bypassed only when `API_AUTH_ENABLED=false`) and `compute_rate_limit` throttling.
 
 ## Optimization workflow and supported constraints
 
@@ -34,18 +34,31 @@ M4.1 eligibility supports active status, platform, category/niche, country, lang
 
 ## Verification results
 
-Complete backend suite, run from `backend/`:
+Complete backend suite, run from `backend/` on `main` (`e88b441`):
 
 ```text
-python -m pytest -q --basetemp=.pytest-tmp
-111 passed in 1.97s
+python -m pytest -v --tb=short
+245 passed, 10 skipped in 39.15s
 0 failed
-0 skipped
 ```
 
-The suite exercises health, readiness (including ready and unavailable database conditions), existing ML endpoints, domain/database/model tests, and the three optimization endpoints. Optimization API tests cover valid allocation and scenario/comparison responses, invalid constraints, infeasible allocation and diversification scenarios, missing model artifacts, solver errors, and OpenAPI registration.
+The 10 skipped tests are live PostgreSQL 16 integration tests in `tests/test_postgres_integration.py` (skipped because `TEST_POSTGRES_URL` is not set in this environment).
 
-A separate application import/OpenAPI check passed and confirmed all three optimization paths are registered. API integration tests call all three endpoints through FastAPI `TestClient`. No standalone live PostgreSQL service was used; readiness is verified through SQLite and controlled unavailable-database cases. No separate domain HTTP endpoints exist to exercise.
+M3 + M4 targeted suite:
+
+```text
+python -m pytest tests/test_synthetic_dataset.py tests/test_feature_engineering.py tests/test_creator_model.py tests/test_campaign_model.py tests/test_risk_model.py tests/test_model_evaluation.py tests/test_ml_api.py tests/test_budget_constraints.py tests/test_optimization_engine.py tests/test_allocation_service.py tests/test_scenario_service.py tests/test_comparison_service.py tests/test_optimization_api.py -q
+68 passed in 1.26s
+```
+
+M4-specific test breakdown (`29` tests): `test_budget_constraints.py` (`6`), `test_optimization_engine.py` (`6`), `test_allocation_service.py` (`4`), `test_scenario_service.py` (`3`), `test_comparison_service.py` (`3`), `test_optimization_api.py` (`7`).
+
+Live FastAPI `TestClient` endpoint verification (`API_AUTH_ENABLED=false`):
+
+- `POST /api/v1/optimization/allocate` → `200 OK` (`OPTIMAL`, `3` creators, `1500.0` USD allocated)
+- `POST /api/v1/optimization/scenarios` → `200 OK` (`4` scenarios: `AVAILABLE`, `DUPLICATE`, `AVAILABLE`, `DUPLICATE`)
+- `POST /api/v1/optimization/compare` → `200 OK` (`baseline = "Maximum expected engagement"`, `3` objective rankings)
+- OpenAPI schema confirms all 3 optimization paths alongside all 4 ML paths.
 
 ## Provenance and prediction labels
 
@@ -58,12 +71,9 @@ Allocation/scenario API wrappers use `is_preliminary: true` and `prediction_labe
 - Engagement-rate optimization uses a deterministic parametric CP-SAT search with a finite iteration limit and reports when optimality was not confirmed.
 - M4.3 risk-compliant roster search is capped at 100 attempts.
 - Audience overlap, deduplicated reach, conversion/revenue/ROAS, availability calendars, and multi-currency optimization are unsupported.
-- There is no separate domain HTTP API in this backend at this milestone.
+- Live PostgreSQL 16 integration tests were skipped in this verification because `TEST_POSTGRES_URL` is not configured.
 
-## Git and integration state
+## Current Git State
 
-- Current branch: `feat/phase-3-ml-pipeline`.
-- Local `HEAD` and the recorded `origin/feat/phase-3-ml-pipeline` tracking ref both resolve to `dba48e68d874b11ba6de719281094cddaadb31ac`; local ahead/behind count against that recorded ref is `0 0`.
-- Working tree contains pending Phase 4 changes: `backend/app/api/v1/router.py` is modified; M4.1–M4.6 modules, tests, and milestone reports are untracked; `backend/requirements.txt` includes the OR-Tools dependency. No existing work was reset or discarded.
-- A live `git ls-remote` check could not authenticate (`SEC_E_NO_CREDENTIALS`), so synchronization with the current remote server state is **not verified**. No fetch, push, reset, or force-push was performed.
-- Phase 4 work remains uncommitted and requires the project's normal review/integration workflow. No Phase 5 work was started.
+- Verified on branch `main` at `e88b441` (`Merge pull request #23 from Mehndi-Hassan28/feat/m5-evidence-ledger`), synced with `origin/main`.
+- All M4.1–M4.6 modules, tests, and reports are merged on `main`.
