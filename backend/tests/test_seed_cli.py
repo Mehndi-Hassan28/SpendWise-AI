@@ -670,6 +670,9 @@ def test_guards_refuse_production_non_synthetic_missing_schema_and_sqlite_cli(
             seed_database(
                 settings=_make_settings(
                     app_env="production",
+                    api_auth_enabled=True,
+                    app_secret_key="p" * 40,
+                    cors_origins=["https://app.spendwise.example"],
                     database_url="postgresql+psycopg://u:pw@db:5432/spendwise",
                 ),
                 engine=engine_empty,

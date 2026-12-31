@@ -76,9 +76,13 @@ class Settings(BaseSettings):
     app_secret_key: SecretStr = Field(default_factory=lambda: SecretStr(""))
     api_auth_enabled: bool = False
     api_access_key: SecretStr = Field(default_factory=lambda: SecretStr(""))
+    jwt_issuer: str = Field(default="spendwise-ai", min_length=1, max_length=128)
+    jwt_audience: str = Field(default="spendwise-ai-api", min_length=1, max_length=128)
     jwt_access_token_expire_minutes: int = Field(default=30, ge=5, le=1440)
     jwt_refresh_token_expire_days: int = Field(default=7, ge=1, le=30)
     auth_rate_limit_per_minute: int = Field(default=20, ge=1, le=1000)
+    auth_max_failed_login_attempts: int = Field(default=5, ge=1, le=50)
+    auth_lockout_minutes: int = Field(default=15, ge=1, le=1440)
     compute_rate_limit_per_minute: int = Field(default=30, ge=1, le=1000)
 
     # Database (masked via SecretStr because URL embeds credentials)
@@ -192,25 +196,26 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_security_constraints(self) -> "Settings":
-        if self.app_env == "production":
+        strict_env = self.app_env in {"production", "staging"}
+        if strict_env:
             if self.app_debug:
-                raise ValueError("APP_DEBUG must be false when APP_ENV is 'production'.")
+                raise ValueError(f"APP_DEBUG must be false when APP_ENV is '{self.app_env}'.")
             if not self.api_auth_enabled:
-                raise ValueError("API_AUTH_ENABLED must be true when APP_ENV is 'production'.")
+                raise ValueError(f"API_AUTH_ENABLED must be true when APP_ENV is '{self.app_env}'.")
             secret = self.app_secret_key.get_secret_value().strip()
             if len(secret) < 32 or any(frag in secret.lower() for frag in _WEAK_SECRET_FRAGMENTS):
                 raise ValueError(
-                    "APP_SECRET_KEY must be at least 32 characters and non-placeholder in production."
+                    f"APP_SECRET_KEY must be at least 32 characters and non-placeholder in {self.app_env}."
                 )
             if "*" in self.cors_origins:
-                raise ValueError("Wildcard CORS_ORIGINS '*' is not allowed in production.")
-        if self.api_auth_enabled and not self.api_access_key.get_secret_value().strip():
-            raise ValueError("API_ACCESS_KEY must be set when API_AUTH_ENABLED is true.")
+                raise ValueError(f"Wildcard CORS_ORIGINS '*' is not allowed in {self.app_env}.")
 
         raw_db_url = self.database_url.get_secret_value().strip()
-        if raw_db_url and self.app_env == "production":
+        if raw_db_url and strict_env:
             if urlsplit(raw_db_url).scheme.lower() in _SQLITE_SCHEMES:
-                raise ValueError("SQLite DATABASE_URL is not allowed when APP_ENV is 'production'.")
+                raise ValueError(
+                    f"SQLite DATABASE_URL is not allowed when APP_ENV is '{self.app_env}'."
+                )
         return self
 
     @property

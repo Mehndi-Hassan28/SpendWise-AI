@@ -121,6 +121,8 @@ def test_base_metadata_registers_expected_domain_tables() -> None:
         "creator_metric_snapshots",
         "campaign_participations",
         "campaign_results",
+        "users",
+        "refresh_tokens",
     }
 
 

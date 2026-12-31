@@ -106,6 +106,8 @@ def _resolve_jwt_user(
         user = db.get(User, user_id)
         if user is None or not user.is_active:
             raise UnauthorizedError("User account is unavailable or inactive.")
+        if claims.get("tv") != user.token_version:
+            raise UnauthorizedError("Authentication token has been revoked.")
         return AuthenticatedPrincipal(
             user_id=user.id,
             email=user.email,
