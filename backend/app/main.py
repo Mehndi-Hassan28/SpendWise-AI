@@ -58,8 +58,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.uses_default_db = uses_default_db
     application.state.started_at = time.monotonic()
 
-    # Configure CORS safely (never combine wildcard origin with credentials).
+    # Configure CORS safely (never combine wildcard origin with credentials,
+    # and enforce non-wildcard origins in production even if validation is bypassed).
     if resolved_settings.cors_origins:
+        if resolved_settings.is_production and "*" in resolved_settings.cors_origins:
+            raise ValueError("Wildcard CORS_ORIGINS '*' is not allowed in production.")
         allow_credentials = "*" not in resolved_settings.cors_origins
         application.add_middleware(
             CORSMiddleware,

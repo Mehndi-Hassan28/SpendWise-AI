@@ -42,6 +42,10 @@ class AdapterPermanentError(ValueError):
     """Non-retryable validation, authentication, or grounding error."""
 
 
+class AdapterConfigurationError(AdapterPermanentError):
+    """Non-retryable error raised when a provider is missing credentials or config."""
+
+
 class AdapterCapacityExhaustedError(RuntimeError):
     """Non-retryable error raised when global adapter execution capacity is full."""
 
@@ -107,6 +111,26 @@ class AdapterExecutionPolicy(BaseModel):
     max_retries: int = Field(default=1, ge=0, le=3)
     timeout_seconds: float = Field(default=2.0, gt=0.0, le=10.0)
     backoff_seconds: float = Field(default=0.05, ge=0.0, le=0.5)
+
+
+def resolve_adapter_policy(settings: Any | None = None) -> AdapterExecutionPolicy:
+    """Build a bounded ``AdapterExecutionPolicy`` from runtime settings when available."""
+    if settings is None:
+        try:
+            from app.core.config import get_settings
+
+            settings = get_settings()
+        except Exception:
+            return AdapterExecutionPolicy()
+
+    raw_timeout = getattr(settings, "llm_timeout_seconds", 2.0)
+    raw_retries = getattr(settings, "llm_max_retries", 1)
+    try:
+        timeout = min(max(float(raw_timeout), 0.01), 10.0)
+        retries = min(max(int(raw_retries), 0), 3)
+        return AdapterExecutionPolicy(timeout_seconds=timeout, max_retries=retries)
+    except (TypeError, ValueError):
+        return AdapterExecutionPolicy()
 
 
 class GroundedExplanationFact(BaseModel):
@@ -204,10 +228,33 @@ class ExplanationAdapterRegistry:
     def resolve(
         self,
         name: str | None = None,
+        *,
+        settings: Any | None = None,
     ) -> tuple[CampaignExplanationAdapter, str | None]:
         """Resolve a registered adapter, falling back safely to ``deterministic_mock``."""
         if name is None or (isinstance(name, str) and not name.strip()):
-            return MockCampaignExplanationAdapter(), None
+            if settings is not None:
+                provider = str(getattr(settings, "llm_provider", "mock") or "mock").strip().lower()
+                api_key_obj = getattr(settings, "llm_api_key", None)
+                api_key = (
+                    api_key_obj.get_secret_value().strip()
+                    if hasattr(api_key_obj, "get_secret_value")
+                    else str(api_key_obj or "").strip()
+                )
+                if provider not in {"", "mock", DEFAULT_ADAPTER_NAME}:
+                    if not api_key:
+                        return (
+                            MockCampaignExplanationAdapter(),
+                            "LLM provider API key is not configured; using deterministic_mock fallback.",
+                        )
+                    if provider not in self._factories:
+                        return (
+                            MockCampaignExplanationAdapter(),
+                            "Requested LLM provider adapter is unavailable; using deterministic_mock fallback.",
+                        )
+                    name = provider
+            if name is None or (isinstance(name, str) and not name.strip()):
+                return MockCampaignExplanationAdapter(), None
         if not isinstance(name, str):
             return (
                 MockCampaignExplanationAdapter(),

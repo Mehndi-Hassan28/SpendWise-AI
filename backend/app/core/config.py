@@ -102,6 +102,16 @@ class Settings(BaseSettings):
     seed_version: str = Field(default="v1.0.0", min_length=1, max_length=32)
     dataset_as_of: datetime = Field(default=_DEFAULT_DATASET_AS_OF)
 
+    # AI Agents & LLM provider configuration (mock-first, bounded timeouts/retries)
+    llm_provider: str = Field(default="mock", min_length=1, max_length=32)
+    llm_model: str = Field(default="", max_length=128)
+    llm_api_key: SecretStr = Field(default_factory=lambda: SecretStr(""))
+    llm_base_url: str = Field(default="", max_length=256)
+    llm_timeout_seconds: float = Field(default=2.0, gt=0.0, le=60.0)
+    llm_max_retries: int = Field(default=1, ge=0, le=3)
+    llm_temperature: float = Field(default=0.1, ge=0.0, le=2.0)
+    llm_enable_fallback: bool = True
+
     @field_validator("app_env", mode="before")
     @classmethod
     def _normalize_app_env(cls, value: Any) -> Any:
@@ -121,6 +131,14 @@ class Settings(BaseSettings):
     def _normalize_data_source_mode(cls, value: Any) -> Any:
         if isinstance(value, str):
             return value.strip().lower()
+        return value
+
+    @field_validator("llm_provider", mode="before")
+    @classmethod
+    def _normalize_llm_provider(cls, value: Any) -> Any:
+        if isinstance(value, str):
+            cleaned = value.strip().lower()
+            return cleaned or "mock"
         return value
 
     @field_validator("seed_version", mode="before")
@@ -239,6 +257,11 @@ class Settings(BaseSettings):
             "random_seed": self.random_seed,
             "seed_version": self.seed_version,
             "dataset_as_of": self.dataset_as_of.isoformat(),
+            "llm_provider": self.llm_provider,
+            "llm_api_key_configured": bool(self.llm_api_key.get_secret_value().strip()),
+            "llm_timeout_seconds": self.llm_timeout_seconds,
+            "llm_max_retries": self.llm_max_retries,
+            "llm_enable_fallback": self.llm_enable_fallback,
         }
 
 

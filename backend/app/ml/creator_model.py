@@ -409,10 +409,12 @@ def predict_creator_performance(
         creator_features, bundle=bundle, model_path=model_path
     )
     prediction = min(1.0, max(0.0, raw_prediction)) if math.isfinite(raw_prediction) else raw_prediction
+    is_synthetic = bool(loaded_bundle.get("evaluation", {}).get("is_synthetic", False))
     return {
         "target": str(loaded_bundle["target_name"]),
         "predicted_value": prediction,
         "model_version": str(loaded_bundle["model_version"]),
+        "is_synthetic_baseline": is_synthetic,
     }
 
 

@@ -20,6 +20,7 @@ from sqlalchemy import (
     String,
     UniqueConstraint,
     Uuid,
+    event,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -215,3 +216,15 @@ class CampaignResult(UUIDPrimaryKeyMixin, ProvenanceMixin, TimestampMixin, Base)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="USD")
 
     participation: Mapped["CampaignParticipation"] = relationship(back_populates="results")
+
+
+@event.listens_for(CampaignResult, "before_update")
+def _prevent_campaign_result_update(_mapper, _connection, _target) -> None:
+    """Enforce ORM-level immutability for CampaignResult rows."""
+    raise ValueError("CampaignResult rows are immutable and cannot be updated.")
+
+
+@event.listens_for(CampaignResult, "before_delete")
+def _prevent_campaign_result_delete(_mapper, _connection, _target) -> None:
+    """Enforce ORM-level immutability against deleting CampaignResult rows."""
+    raise ValueError("CampaignResult rows are immutable and cannot be deleted.")

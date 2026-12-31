@@ -39,6 +39,8 @@ from app.agents.evidence_ledger import (
     strip_control_chars,
 )
 from app.agents.llm_adapter import (
+    AdapterCapacityExhaustedError,
+    AdapterConfigurationError,
     AdapterExecutionPolicy,
     AdapterPermanentError,
     CampaignExplanationAdapter,
@@ -46,6 +48,7 @@ from app.agents.llm_adapter import (
     MockCampaignExplanationAdapter,
     default_adapter_registry,
     execute_adapter_with_policy,
+    resolve_adapter_policy,
     verify_grounded_adapter_output,
 )
 from app.ml.campaign_model import predict_campaign_performance
@@ -833,10 +836,20 @@ def _finalize_recommendation_with_adapter(
 ) -> tuple[RecommendationSummary, str | None]:
     """Attach the Evidence Ledger and run the grounded explanation adapter with safe fallback."""
     registry_warning: str | None = None
+    effective_policy = adapter_policy if adapter_policy is not None else resolve_adapter_policy()
     if adapter is not None:
         active_adapter = adapter
     else:
-        active_adapter, registry_warning = default_adapter_registry.resolve(adapter_name)
+        from app.core.config import get_settings
+
+        try:
+            active_settings = get_settings()
+        except Exception:
+            active_settings = None
+        active_adapter, registry_warning = default_adapter_registry.resolve(
+            adapter_name,
+            settings=active_settings,
+        )
         if registry_warning is not None:
             _log_workflow_event(
                 logging.WARNING,
@@ -883,7 +896,7 @@ def _finalize_recommendation_with_adapter(
         raw_output, attempts_used = execute_adapter_with_policy(
             active_adapter,
             adapter_input,
-            policy=adapter_policy,
+            policy=effective_policy,
         )
         ledger_stage = "grounding_verification"
         ordered_ids = verify_grounded_adapter_output(
@@ -929,6 +942,45 @@ def _finalize_recommendation_with_adapter(
                 "adapter_grounding_fallback",
                 request_id=_WORKFLOW_REQUEST_ID.get(),
                 error_category="grounding_verification",
+                error_type=type(exc).__name__,
+                attempts=attempts_used,
+            )
+        elif isinstance(exc, TimeoutError):
+            adapter_warning = (
+                "Explanation adapter timed out; deterministic grounded "
+                f"recommendations were retained ({type(exc).__name__})."
+            )
+            _log_workflow_event(
+                logging.WARNING,
+                "adapter_timeout_fallback",
+                request_id=_WORKFLOW_REQUEST_ID.get(),
+                error_category="adapter_timeout",
+                error_type=type(exc).__name__,
+                attempts=attempts_used,
+            )
+        elif isinstance(exc, AdapterCapacityExhaustedError):
+            adapter_warning = (
+                "Explanation adapter capacity is exhausted; deterministic grounded "
+                f"recommendations were retained ({type(exc).__name__})."
+            )
+            _log_workflow_event(
+                logging.WARNING,
+                "adapter_capacity_fallback",
+                request_id=_WORKFLOW_REQUEST_ID.get(),
+                error_category="adapter_capacity",
+                error_type=type(exc).__name__,
+                attempts=attempts_used,
+            )
+        elif isinstance(exc, AdapterConfigurationError):
+            adapter_warning = (
+                "Explanation adapter is not configured (missing credentials or provider settings); "
+                f"deterministic grounded recommendations were retained ({type(exc).__name__})."
+            )
+            _log_workflow_event(
+                logging.WARNING,
+                "adapter_config_fallback",
+                request_id=_WORKFLOW_REQUEST_ID.get(),
+                error_category="adapter_config",
                 error_type=type(exc).__name__,
                 attempts=attempts_used,
             )

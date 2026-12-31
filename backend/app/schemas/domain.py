@@ -41,6 +41,13 @@ _HANDLE_PATTERN = re.compile(r"^[^@\s]+$")
 _HTTP_URL_PATTERN = re.compile(r"^https?://\S+$", re.IGNORECASE)
 
 
+def _normalize_response_utc(value: datetime) -> datetime:
+    """Ensure serialized ORM datetimes are always timezone-aware UTC."""
+    if value.tzinfo is None or value.utcoffset() is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
 def _normalize_slug(value: Any) -> Any:
     if isinstance(value, str):
         return value.strip().lower()
@@ -163,6 +170,11 @@ class BrandResponse(BaseModel):
     seed_version: str | None
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("created_at", "updated_at", mode="after")
+    @classmethod
+    def _normalize_timestamps_utc(cls, value: datetime) -> datetime:
+        return _normalize_response_utc(value)
 
 
 # ------------------------------------------------------------------------------
@@ -446,6 +458,11 @@ class CreatorPlatformProfileResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    @field_validator("created_at", "updated_at", mode="after")
+    @classmethod
+    def _normalize_timestamps_utc(cls, value: datetime) -> datetime:
+        return _normalize_response_utc(value)
+
 
 class CreatorResponse(BaseModel):
     """Serialized canonical Creator representation."""
@@ -465,6 +482,11 @@ class CreatorResponse(BaseModel):
     seed_version: str | None
     created_at: datetime
     updated_at: datetime
+
+    @field_validator("created_at", "updated_at", mode="after")
+    @classmethod
+    def _normalize_timestamps_utc(cls, value: datetime) -> datetime:
+        return _normalize_response_utc(value)
 
 
 class CreatorDetailResponse(CreatorResponse):
@@ -602,6 +624,11 @@ class CampaignResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    @field_validator("created_at", "updated_at", mode="after")
+    @classmethod
+    def _normalize_timestamps_utc(cls, value: datetime) -> datetime:
+        return _normalize_response_utc(value)
+
 
 # ------------------------------------------------------------------------------
 # CreatorMetricSnapshot, CampaignParticipation & CampaignResult Schemas (M2.7 Stage 3)
@@ -611,13 +638,6 @@ class CampaignResponse(BaseModel):
 def _require_utc_datetime(value: datetime) -> datetime:
     if value.tzinfo is None or value.utcoffset() is None:
         raise ValueError("Timestamp must include a timezone offset (e.g. 'Z' or '+00:00').")
-    return value.astimezone(timezone.utc)
-
-
-def _normalize_response_utc(value: datetime) -> datetime:
-    """Ensure serialized ORM datetimes are always timezone-aware UTC."""
-    if value.tzinfo is None or value.utcoffset() is None:
-        return value.replace(tzinfo=timezone.utc)
     return value.astimezone(timezone.utc)
 
 
