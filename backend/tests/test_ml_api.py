@@ -87,14 +87,21 @@ def test_predict_creator_returns_200_and_safe_structure(client: TestClient) -> N
         "target",
         "predicted_value",
         "model_version",
+        "algorithm",
         "is_preliminary",
         "is_synthetic",
+        "prediction_interval_low",
+        "prediction_interval_high",
+        "residual_std_error",
+        "uncertainty_method",
     }
     assert body["target"] == TARGET_NAME
     assert body["model_version"] == MODEL_VERSION
     assert body["is_preliminary"] is True
     assert body["is_synthetic"] is True
     assert math.isfinite(body["predicted_value"])
+    assert 0.0 <= body["prediction_interval_low"] <= body["predicted_value"] <= body["prediction_interval_high"] <= 1.0
+    assert body["uncertainty_method"] == "out_of_fold_residual_std_error"
     assert str(DEFAULT_MODEL_PATH.parent) not in response.text
 
 

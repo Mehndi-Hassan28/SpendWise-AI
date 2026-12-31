@@ -11,7 +11,7 @@ An AI-powered **creator investment intelligence platform** designed to help bran
 SpendWise-AI turns creator marketing spend from guesswork into an auditable decision workflow:
 
 1. **Evaluate Creators** — Aggregate audience quality, engagement metrics, content consistency, cost structure, and historical performance.
-2. **Predict Campaign Performance** — Estimate expected reach, conversions, earned media value (EMV), and ROI with uncertainty bounds using tabular ML.
+2. **Predict Campaign Performance** — Predict creator `campaign_engagement_rate` with symmetric validation-set residual standard error bounds (`scikit-learn` Ridge vs `XGBoost` CPU comparison, winning model saved reproducibly), combined with a deterministic pre-campaign impressions heuristic (`avg_views * deliverables_count * 2`). Conversions, EMV, and ROI are **not** predicted by ML.
 3. **Assess Risks** — Flag engagement anomalies, follower volatility, audience mismatch, brand-safety concerns, and concentration risk.
 4. **Optimize Budgets** — Allocate influencer budgets deterministically across creators under real-world business constraints using mathematical optimization.
 5. **Explain Decisions** — Generate concise, grounded executive briefs citing exact database, ML, and optimizer outputs without hallucinated calculations.
@@ -25,10 +25,10 @@ SpendWise-AI turns creator marketing spend from guesswork into an auditable deci
 | **Frontend** | Next.js + TypeScript | Interactive dashboard, creator explorer, budget optimizer, and brief viewer |
 | **Backend** | FastAPI + Python 3.12 | Modular monolith REST API, validation, and orchestration |
 | **Database** | PostgreSQL 16 (SQLAlchemy 2.x, Psycopg 3, Alembic) | Relational store for creators, campaigns, metrics, runs, and audit records |
-| **ML Engine** | Scikit-learn | Preliminary performance prediction and risk scoring |
+| **ML Engine** | Scikit-learn + XGBoost (CPU) | Preliminary engagement-rate prediction (Ridge vs XGBoost comparison), RSE bounds, and heuristic risk scoring |
 | **Optimization** | Google OR-Tools | Deterministic MIP/CP-SAT budget allocation under hard constraints |
 | **AI Agents** | LangGraph | Stateful workflow orchestrating tool-grounded evaluation and executive briefs |
-| **LLM Integration** | Mock-first, provider-independent adapter | Deterministic offline fallback with pluggable external LLM providers |
+| **LLM Integration** | Mock-first, OpenAI-compatible adapter | Deterministic offline fallback with stdlib HTTP support for free tiers (Gemini, Groq, OpenRouter) and local Ollama |
 | **Data Strategy** | Calibrated synthetic dataset (initial) | Realistic, documented synthetic data prior to any external dataset integration |
 | **Packaging** | Docker Compose | Reproducible multi-service environment with pinned LTS base images |
 
@@ -38,9 +38,9 @@ SpendWise-AI turns creator marketing spend from guesswork into an auditable deci
 
 SpendWise-AI strictly separates prediction, optimization, and explanation:
 
-- **ML (`scikit-learn`, `XGBoost`)** predicts expected outcomes and risk signals.
+- **ML (`scikit-learn`, `xgboost-cpu`)** predicts `campaign_engagement_rate` with residual standard error bounds and computes heuristic risk signals.
 - **Optimization (`Google OR-Tools`)** computes mathematically valid budget allocations.
-- **Agents (`LangGraph`)** inspect verified outputs and draft grounded decision memos.
+- **Agents (`LangGraph`)** run a single 5-node linear `StateGraph` (`validate_campaign_input` → `predict_campaign` → `assess_campaign_risk` → `optimize_budget` → `generate_recommendation`) plus `HistoricalCreatorRiskProvider` and a grounded explanation adapter (`deterministic_mock` fallback or free OpenAI-compatible / Ollama endpoint).
 
 The LLM never performs arithmetic or invents financial projections.
 
@@ -145,11 +145,11 @@ Startup order enforced by Compose:
   ```
   Returns HTTP `200` with `status: "ok"` even if PostgreSQL is temporarily unavailable.
 
-- **Readiness** (runs a lightweight `SELECT 1` check via Psycopg 3):
+- **Readiness** (runs a lightweight `SELECT 1` database check via Psycopg 3 **and** verifies the required ML model artifact is present and loadable):
   ```bash
   curl -i http://127.0.0.1:8000/api/v1/ready
   ```
-  Returns HTTP `200` (`status: "ready"`, `checks.database: "ok"`) when PostgreSQL is reachable, and HTTP `503` (`status: "not_ready"`, `checks.database: "unavailable"` or `"not_configured"`) otherwise—never exposing credentials, SQL internals, or stack traces.
+  Returns HTTP `200` (`status: "ready"`, `checks: {"database": "ok", "ml_model": "ok"}`) when both PostgreSQL and the ML artifact are ready, and HTTP `503` (`status: "not_ready"`, with `checks.database` as `"unavailable"` / `"not_configured"` and/or `checks.ml_model` as `"missing"` / `"invalid"` / `"unavailable"`) otherwise—never exposing credentials, file paths, SQL internals, or stack traces.
 
 ### 5. Logs and Troubleshooting
 

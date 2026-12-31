@@ -142,7 +142,10 @@ def evaluate_creator_model(
     test_preds = holdout.get("test_predictions", [])
 
     y_true = [row.get("actual") for row in test_preds]
-    y_model = [row.get("ridge_predicted") for row in test_preds]
+    y_model = [
+        row.get("selected_predicted") if "selected_predicted" in row else row.get("ridge_predicted")
+        for row in test_preds
+    ]
     y_baseline = [row.get("baseline_predicted") for row in test_preds]
 
     holdout_model_metrics = compute_regression_metrics(y_true, y_model)
@@ -151,8 +154,10 @@ def evaluate_creator_model(
 
     group_cv = evaluation.get("campaign_group_cv")
     group_cv_summary: dict[str, Any] | None = None
+    selected_key = loaded_bundle.get("selected_model_key", "ridge")
     if isinstance(group_cv, Mapping):
-        cv_model = group_cv.get("overall_ridge", {})
+        cv_key = "overall_xgboost" if selected_key == "xgboost" and "overall_xgboost" in group_cv else "overall_ridge"
+        cv_model = group_cv.get(cv_key, {})
         cv_baseline = group_cv.get("overall_baseline", {})
         group_cv_summary = {
             "n_splits": group_cv.get("n_splits"),
@@ -160,6 +165,10 @@ def evaluate_creator_model(
             "model": cv_model,
             "comparison_vs_baseline": compare_against_baseline(cv_model, cv_baseline),
         }
+        if "overall_ridge" in group_cv:
+            group_cv_summary["ridge"] = group_cv.get("overall_ridge")
+        if "overall_xgboost" in group_cv:
+            group_cv_summary["xgboost"] = group_cv.get("overall_xgboost")
 
     is_synthetic = bool(evaluation.get("is_synthetic", False))
     return {
@@ -177,7 +186,7 @@ def evaluate_creator_model(
             "encoded_features": evaluation.get("n_features_encoded"),
         },
         "holdout": {
-            "train_metrics": holdout.get("ridge_train"),
+            "train_metrics": holdout.get("selected_train", holdout.get("ridge_train")),
             "baseline_train_metrics": holdout.get("baseline_train"),
             "test_metrics": holdout_model_metrics,
             "baseline_test_metrics": holdout_baseline_metrics,
@@ -185,6 +194,8 @@ def evaluate_creator_model(
             "test_predictions": test_preds,
         },
         "campaign_group_cv": group_cv_summary,
+        "model_comparison": evaluation.get("model_comparison"),
+        "uncertainty": loaded_bundle.get("uncertainty") or evaluation.get("uncertainty"),
     }
 
 

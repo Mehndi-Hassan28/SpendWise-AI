@@ -1,9 +1,12 @@
 """Campaign-level performance prediction reusing M3.1, M3.2, and M3.3 (M3.4).
 
-Combines pre-campaign creator predictions from the saved M3.3 Ridge model with
-pre-campaign metadata from M3.2. No final ``campaign_results`` outcomes are read
-and no duplicate models are trained. Because the available dataset is small and
-synthetic, all predictions are preliminary and for pipeline validation only.
+Combines pre-campaign creator engagement-rate predictions (with validation-set
+residual standard error intervals) from the saved M3.3 winning model with
+pre-campaign reach heuristics from M3.2. Expected impressions are calculated
+deterministically (``avg_views * deliverables_count * 2``); conversions, EMV,
+and ROI are **not** predicted by ML. No final ``campaign_results`` outcomes are
+read and no duplicate models are trained. Because the available dataset is small
+and synthetic, all predictions are preliminary and for pipeline validation only.
 """
 
 from __future__ import annotations
@@ -153,11 +156,29 @@ def predict_campaign_performance(
         warnings.append("Invalid or non-positive budget_usd; ignoring budget metrics.")
     duration_days = _parse_duration_days(campaign, warnings)
 
+    uncertainty = loaded_bundle.get("uncertainty") or loaded_bundle.get("evaluation", {}).get("uncertainty")
+    residual_std_error: float | None = None
+    uncertainty_method: str | None = None
+    interval_z = 1.96
+    if isinstance(uncertainty, Mapping):
+        raw_rse = _non_negative_number(uncertainty.get("residual_std_error"))
+        raw_z = _positive_number(uncertainty.get("z_score"))
+        if raw_rse is not None:
+            residual_std_error = raw_rse
+            uncertainty_method = str(uncertainty.get("method") or "residual_std_error")
+            if raw_z is not None:
+                interval_z = raw_z
+    rate_margin = (interval_z * residual_std_error) if residual_std_error is not None else None
+
     total_fees_input = _non_negative_number(campaign.get("total_estimated_creator_fees_usd"))
     creator_predictions: list[dict[str, Any]] = []
     expected_impressions_values: list[float] = []
     expected_engagements_values: list[float] = []
+    expected_engagements_low_values: list[float] = []
+    expected_engagements_high_values: list[float] = []
     predicted_rates_all: list[float] = []
+    predicted_rates_low_all: list[float] = []
+    predicted_rates_high_all: list[float] = []
     summed_creator_fees = 0.0
     creator_fee_count = 0
     followers_values: list[float] = []
@@ -182,6 +203,13 @@ def predict_campaign_performance(
                 f"from {raw_rate:.4f} to {clipped_rate:.4f}."
             )
         predicted_rates_all.append(clipped_rate)
+        rate_low: float | None = None
+        rate_high: float | None = None
+        if rate_margin is not None:
+            rate_low = min(1.0, max(0.0, clipped_rate - rate_margin))
+            rate_high = min(1.0, max(0.0, clipped_rate + rate_margin))
+            predicted_rates_low_all.append(rate_low)
+            predicted_rates_high_all.append(rate_high)
 
         avg_views = _positive_number(combined.get("avg_views"))
         deliverables = _positive_number(combined.get("deliverables_count"))
@@ -192,6 +220,9 @@ def predict_campaign_performance(
             expected_engagements = expected_impressions * clipped_rate
             expected_impressions_values.append(expected_impressions)
             expected_engagements_values.append(expected_engagements)
+            if rate_low is not None and rate_high is not None:
+                expected_engagements_low_values.append(expected_impressions * rate_low)
+                expected_engagements_high_values.append(expected_impressions * rate_high)
         else:
             warnings.append(
                 f"Creator {creator_id or idx} missing valid avg_views or deliverables_count; "
@@ -219,6 +250,8 @@ def predict_campaign_performance(
             "creator_id": creator_id,
             "raw_predicted_engagement_rate": raw_rate,
             "predicted_engagement_rate": clipped_rate,
+            "prediction_interval_low": rate_low,
+            "prediction_interval_high": rate_high,
             "was_clipped": was_clipped,
             "avg_views": avg_views,
             "deliverables_count": deliverables,
@@ -232,16 +265,39 @@ def predict_campaign_performance(
 
     total_expected_impressions = sum(expected_impressions_values) if expected_impressions_values else None
     total_expected_engagements = sum(expected_engagements_values) if expected_engagements_values else None
+    total_expected_engagements_low = (
+        sum(expected_engagements_low_values) if expected_engagements_low_values else None
+    )
+    total_expected_engagements_high = (
+        sum(expected_engagements_high_values) if expected_engagements_high_values else None
+    )
 
+    expected_engagement_rate_low: float | None = None
+    expected_engagement_rate_high: float | None = None
     if total_expected_impressions is not None and total_expected_impressions > 0 and total_expected_engagements is not None:
         expected_engagement_rate: float | None = total_expected_engagements / total_expected_impressions
         rate_basis = "impressions_weighted"
+        if total_expected_engagements_low is not None and total_expected_engagements_high is not None:
+            expected_engagement_rate_low = total_expected_engagements_low / total_expected_impressions
+            expected_engagement_rate_high = total_expected_engagements_high / total_expected_impressions
     elif predicted_rates_all:
         expected_engagement_rate = _mean(predicted_rates_all)
         rate_basis = "unweighted_creator_mean"
+        if predicted_rates_low_all and predicted_rates_high_all:
+            expected_engagement_rate_low = _mean(predicted_rates_low_all)
+            expected_engagement_rate_high = _mean(predicted_rates_high_all)
     else:
         expected_engagement_rate = None
         rate_basis = "unavailable"
+
+    uncertainty_note: str | None = None
+    if residual_std_error is not None:
+        uncertainty_note = (
+            f"Engagement rate and engagements intervals use +/- {interval_z} * residual_std_error "
+            f"({residual_std_error:.6f}, method={uncertainty_method}) clipped to [0, 1] per creator. "
+            "Impressions are a deterministic heuristic (avg_views * deliverables_count * 2), "
+            "not an ML prediction interval; conversions, EMV, and ROI are not predicted by ML."
+        )
 
     total_fees_usd = total_fees_input if total_fees_input is not None else (
         summed_creator_fees if creator_fee_count else None
@@ -281,7 +337,14 @@ def predict_campaign_performance(
         "impressions_creator_count": len(expected_impressions_values),
         "expected_impressions": total_expected_impressions,
         "expected_engagements": total_expected_engagements,
+        "expected_engagements_low": total_expected_engagements_low,
+        "expected_engagements_high": total_expected_engagements_high,
         "expected_engagement_rate": expected_engagement_rate,
+        "expected_engagement_rate_low": expected_engagement_rate_low,
+        "expected_engagement_rate_high": expected_engagement_rate_high,
+        "residual_std_error": residual_std_error,
+        "uncertainty_method": uncertainty_method,
+        "uncertainty_note": uncertainty_note,
         "expected_cpm_usd": expected_cpm_usd,
         "expected_cost_per_engagement_usd": expected_cost_per_engagement_usd,
         "campaign_context": {

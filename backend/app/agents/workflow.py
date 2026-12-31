@@ -23,6 +23,7 @@ from langgraph.graph import END, START, StateGraph
 from app.agents.creator_risk import (
     CreatorRiskAssessment,
     CreatorRiskProvider,
+    HistoricalCreatorRiskProvider,
     resolve_optional_creator_risk,
 )
 from app.agents.evidence_ledger import (
@@ -424,7 +425,9 @@ NODE_RESPONSIBILITIES: Mapping[WorkflowNodeName, str] = {
         "Call the M4.3 allocation service, which reuses M4.1 validation and M4.2 OR-Tools."
     ),
     "generate_recommendation": (
-        "Summarize verified outputs and their caveats deterministically; no LLM call."
+        "Compute deterministic creator-level risk via HistoricalCreatorRiskProvider and "
+        "select grounded evidence via the explanation adapter (deterministic_mock fallback "
+        "or configured OpenAI-compatible/Ollama endpoint)."
     ),
 }
 
@@ -819,6 +822,8 @@ def _recommendation_adapter_input(
     *,
     state: CampaignAnalysisState | None = None,
 ) -> CampaignExplanationInput:
+    if state is None and recommendation.evidence_ledger is not None:
+        return recommendation.evidence_ledger.to_adapter_input()
     return build_evidence_ledger(recommendation, state).to_adapter_input()
 
 
@@ -1006,6 +1011,21 @@ def _finalize_recommendation_with_adapter(
         return recommendation, adapter_warning
 
 
+def _build_creator_risk_context(state: CampaignAnalysisState) -> dict[str, Any]:
+    """Assemble supplied creator metrics and provenance for creator-level risk scoring."""
+    return {
+        "is_synthetic": state.request.is_synthetic,
+        "creators": [
+            creator.model_dump(exclude_none=True)
+            for creator in state.request.prediction_request.creators
+        ],
+        "candidates": [
+            candidate.model_dump(exclude_none=True)
+            for candidate in state.request.optimization_problem.candidates
+        ],
+    }
+
+
 def generate_recommendation_node(
     state: CampaignAnalysisState,
     *,
@@ -1030,10 +1050,16 @@ def generate_recommendation_node(
             f"Recommendation generation failed safely ({type(exc).__name__}).",
         )
 
+    effective_creator_risk_provider = (
+        creator_risk_provider
+        if creator_risk_provider is not None or creator_risk_assessment is not None
+        else HistoricalCreatorRiskProvider()
+    )
     resolved_creator_risk, cr_caveats, cr_error = resolve_optional_creator_risk(
         precomputed=creator_risk_assessment,
-        provider=creator_risk_provider,
+        provider=effective_creator_risk_provider,
         creator_ids=recommendation.selected_creator_ids,
+        context=_build_creator_risk_context(state),
         expected_is_synthetic=recommendation.is_synthetic,
     )
     if cr_error is not None:
@@ -1397,9 +1423,19 @@ def _graph_route(raw_state: CampaignAnalysisState | Mapping[str, Any]) -> Workfl
     return route_after_node(state)
 
 
-@lru_cache(maxsize=1)
-def build_campaign_analysis_graph():
-    """Build and cache the executable M5.4 LangGraph campaign workflow."""
+def _build_campaign_analysis_graph_uncached(
+    *,
+    creator_risk_provider: CreatorRiskProvider | None = None,
+):
+    """Compile the M5.4 LangGraph campaign workflow with an explicit creator-risk provider."""
+
+    active_creator_risk_provider = creator_risk_provider or HistoricalCreatorRiskProvider()
+
+    def _recommend_node(state: CampaignAnalysisState) -> WorkflowUpdate:
+        return generate_recommendation_node(
+            state,
+            creator_risk_provider=active_creator_risk_provider,
+        )
 
     builder = StateGraph(CampaignAnalysisState)
     node_functions: dict[WorkflowNodeName, WorkflowNode] = {
@@ -1407,7 +1443,7 @@ def build_campaign_analysis_graph():
         "predict_campaign": predict_campaign_node,
         "assess_campaign_risk": assess_campaign_risk_node,
         "optimize_budget": optimize_budget_node,
-        "generate_recommendation": generate_recommendation_node,
+        "generate_recommendation": _recommend_node,
     }
     for node_name in EXECUTABLE_NODE_NAMES:
         builder.add_node(node_name, _graph_node(node_name, node_functions[node_name]))
@@ -1424,6 +1460,29 @@ def build_campaign_analysis_graph():
             },
         )
     return builder.compile()
+
+
+@lru_cache(maxsize=1)
+def _build_default_campaign_analysis_graph():
+    return _build_campaign_analysis_graph_uncached(
+        creator_risk_provider=HistoricalCreatorRiskProvider()
+    )
+
+
+def build_campaign_analysis_graph(
+    *,
+    creator_risk_provider: CreatorRiskProvider | None = None,
+):
+    """Build and cache the executable M5.4 LangGraph campaign workflow.
+
+    Defaults to ``HistoricalCreatorRiskProvider`` so creator-level risk evidence
+    is computed deterministically without external paid APIs.
+    """
+    if creator_risk_provider is None:
+        return _build_default_campaign_analysis_graph()
+    return _build_campaign_analysis_graph_uncached(
+        creator_risk_provider=creator_risk_provider
+    )
 
 
 def execute_campaign_analysis_workflow(

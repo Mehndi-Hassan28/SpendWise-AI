@@ -1,6 +1,11 @@
-"""Simple, leakage-aware creator performance regression model (M3.3).
+"""Leakage-aware creator performance regression models (M3.3: Ridge vs XGBoost).
 
 Reuses the M3.1 synthetic dataset and M3.2 feature engineering pipeline.
+Compares ``StandardScaler + Ridge`` against ``XGBRegressor`` (when installed)
+and a ``DummyRegressor(strategy='mean')`` baseline on the exact same
+splits/folds, saves the winning model bundle, and stores validation-set
+residual standard error for honest symmetric prediction intervals.
+
 The dataset is very small and synthetic, so outputs are for pipeline validation
 only and must not be treated as production-grade predictions.
 """
@@ -34,12 +39,27 @@ from app.ml.feature_engineering import (
     load_dataset,
 )
 
-MODEL_VERSION = "m3.3-creator-ridge-v1"
+try:
+    import xgboost as xgb
+    from xgboost import XGBRegressor
+
+    HAS_XGBOOST = True
+    _XGBOOST_VERSION: str | None = getattr(xgb, "__version__", None)
+except ImportError:  # pragma: no cover - exercised only when optional dependency absent
+    xgb = None  # type: ignore[assignment]
+    XGBRegressor = None  # type: ignore[assignment,misc]
+    HAS_XGBOOST = False
+    _XGBOOST_VERSION = None
+
+RIDGE_MODEL_VERSION = "m3.3-creator-ridge-v1"
+XGBOOST_MODEL_VERSION = "m3.3-creator-xgboost-v1"
+MODEL_VERSION = RIDGE_MODEL_VERSION
 TARGET_NAME = "campaign_engagement_rate"
 TARGET_DEFINITION = "engagements / impressions from final campaign_results"
 RANDOM_STATE = 42
 DEFAULT_ALPHA = 1.0
 DEFAULT_TEST_SIZE = 0.25
+PREDICTION_INTERVAL_Z = 1.96
 
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "creator_performance_v1.joblib"
 DEFAULT_METADATA_PATH = Path(__file__).resolve().parents[2] / "models" / "creator_performance_v1.meta.json"
@@ -122,6 +142,57 @@ def _make_ridge_pipeline(alpha: float, random_state: int) -> Pipeline:
     ])
 
 
+def _make_xgboost_regressor(random_state: int) -> Any:
+    if not HAS_XGBOOST or XGBRegressor is None:
+        raise RuntimeError("xgboost is not installed.")
+    return XGBRegressor(
+        n_estimators=50,
+        max_depth=2,
+        learning_rate=0.05,
+        subsample=1.0,
+        colsample_bytree=0.8,
+        reg_lambda=1.0,
+        random_state=random_state,
+        n_jobs=1,
+        objective="reg:squarederror",
+        verbosity=0,
+    )
+
+
+def _compute_residual_std_error(
+    y_true: Sequence[float],
+    y_pred: Sequence[float],
+    *,
+    method: str,
+) -> dict[str, Any]:
+    """Compute unbiased-like residual standard error from validation residuals."""
+    true_arr = np.asarray(y_true, dtype=np.float64)
+    pred_arr = np.asarray(y_pred, dtype=np.float64)
+    n = int(len(true_arr))
+    if n == 0:
+        return {
+            "method": "unavailable",
+            "residual_std_error": None,
+            "z_score": PREDICTION_INTERVAL_Z,
+            "n_residuals": 0,
+            "note": "No validation residuals were available to estimate uncertainty bounds.",
+        }
+    residuals = true_arr - pred_arr
+    denom = max(n - 1, 1)
+    rse = float(math.sqrt(float(np.sum(residuals ** 2)) / denom))
+    return {
+        "method": method,
+        "residual_std_error": rse,
+        "z_score": PREDICTION_INTERVAL_Z,
+        "n_residuals": n,
+        "note": (
+            f"Symmetric +/- {PREDICTION_INTERVAL_Z} * residual_std_error interval clipped to [0, 1]. "
+            f"Computed from validation residuals ({method}); approximate and preliminary "
+            "due to small synthetic sample size."
+        ),
+    }
+
+
 def _evaluate_group_kfold(
     examples: Sequence[Mapping[str, Any]],
     *,
@@ -140,7 +211,8 @@ def _evaluate_group_kfold(
     indices = np.arange(len(examples))
 
     all_true: list[float] = []
-    all_model_pred: list[float] = []
+    all_ridge_pred: list[float] = []
+    all_xgb_pred: list[float] = []
     all_baseline_pred: list[float] = []
     folds: list[dict[str, Any]] = []
 
@@ -158,29 +230,66 @@ def _evaluate_group_kfold(
         X_test = _dicts_to_matrix(X_test_dicts, feature_names)
 
         baseline = DummyRegressor(strategy="mean").fit(X_train, y_train)
-        model = _make_ridge_pipeline(alpha=alpha, random_state=random_state).fit(X_train, y_train)
+        ridge_model = _make_ridge_pipeline(alpha=alpha, random_state=random_state).fit(X_train, y_train)
 
         base_pred = baseline.predict(X_test)
-        model_pred = model.predict(X_test)
+        ridge_pred = ridge_model.predict(X_test)
 
         all_true.extend(y_test.tolist())
         all_baseline_pred.extend(base_pred.tolist())
-        all_model_pred.extend(model_pred.tolist())
-        folds.append({
+        all_ridge_pred.extend(ridge_pred.tolist())
+
+        fold_entry: dict[str, Any] = {
             "fold": fold_idx,
             "held_out_campaigns": sorted(set(groups[test_idx].tolist())),
             "n_train": int(len(train_idx)),
             "n_test": int(len(test_idx)),
             "baseline": _regression_metrics(y_test, base_pred),
-            "ridge": _regression_metrics(y_test, model_pred),
-        })
+            "ridge": _regression_metrics(y_test, ridge_pred),
+        }
+        if HAS_XGBOOST:
+            xgb_model = _make_xgboost_regressor(random_state=random_state).fit(X_train, y_train)
+            xgb_pred = xgb_model.predict(X_test)
+            all_xgb_pred.extend(xgb_pred.tolist())
+            fold_entry["xgboost"] = _regression_metrics(y_test, xgb_pred)
+        folds.append(fold_entry)
 
-    return {
+    result: dict[str, Any] = {
         "n_splits": n_splits,
         "folds": folds,
         "overall_baseline": _regression_metrics(all_true, all_baseline_pred),
-        "overall_ridge": _regression_metrics(all_true, all_model_pred),
+        "overall_ridge": _regression_metrics(all_true, all_ridge_pred),
+        "_oof_true": all_true,
+        "_oof_ridge_pred": all_ridge_pred,
     }
+    if HAS_XGBOOST and len(all_xgb_pred) == len(all_true):
+        result["overall_xgboost"] = _regression_metrics(all_true, all_xgb_pred)
+        result["_oof_xgboost_pred"] = all_xgb_pred
+    return result
+
+
+def _select_winner(
+    *,
+    ridge_holdout: Mapping[str, float | None],
+    xgb_holdout: Mapping[str, float | None] | None,
+    group_cv: Mapping[str, Any] | None,
+) -> tuple[str, str]:
+    """Select Ridge vs XGBoost by lowest validation RMSE (GroupKFold preferred)."""
+    if xgb_holdout is None:
+        return "ridge", "xgboost_unavailable"
+
+    if group_cv is not None and isinstance(group_cv.get("overall_xgboost"), Mapping):
+        ridge_rmse = group_cv["overall_ridge"].get("rmse")
+        xgb_rmse = group_cv["overall_xgboost"].get("rmse")
+        criterion = "lowest_campaign_group_cv_rmse"
+    else:
+        ridge_rmse = ridge_holdout.get("rmse")
+        xgb_rmse = xgb_holdout.get("rmse")
+        criterion = "lowest_holdout_rmse"
+
+    if xgb_rmse is not None and ridge_rmse is not None and xgb_rmse < ridge_rmse:
+        return "xgboost", criterion
+    return "ridge", criterion
 
 
 def train_creator_model(
@@ -190,9 +299,11 @@ def train_creator_model(
     random_state: int = RANDOM_STATE,
     alpha: float = DEFAULT_ALPHA,
 ) -> dict[str, Any]:
-    """Train and evaluate the creator performance Ridge model and mean baseline.
+    """Train and compare Ridge and XGBoost against a mean baseline.
 
     Preprocessing is fit strictly on the training split to avoid data leakage.
+    Persists the winning model based on validation RMSE along with residual
+    standard error for symmetric prediction intervals.
     """
     loaded_dataset = load_dataset() if dataset is None else dataset
     examples = build_creator_training_examples(loaded_dataset)
@@ -218,14 +329,120 @@ def train_creator_model(
     X_test = _dicts_to_matrix(X_test_dicts, feature_names)
 
     baseline = DummyRegressor(strategy="mean").fit(X_train, y_train)
-    model = _make_ridge_pipeline(alpha=alpha, random_state=random_state).fit(X_train, y_train)
+    ridge_model = _make_ridge_pipeline(alpha=alpha, random_state=random_state).fit(X_train, y_train)
 
-    train_pred_model = model.predict(X_train)
-    test_pred_model = model.predict(X_test)
+    train_pred_ridge = ridge_model.predict(X_train)
+    test_pred_ridge = ridge_model.predict(X_test)
     train_pred_baseline = baseline.predict(X_train)
     test_pred_baseline = baseline.predict(X_test)
 
-    group_cv = _evaluate_group_kfold(examples, alpha=alpha, random_state=random_state)
+    ridge_train_metrics = _regression_metrics(y_train, train_pred_ridge)
+    ridge_test_metrics = _regression_metrics(y_test, test_pred_ridge)
+
+    xgb_model: Any | None = None
+    train_pred_xgb: np.ndarray | None = None
+    test_pred_xgb: np.ndarray | None = None
+    xgb_train_metrics: dict[str, float | None] | None = None
+    xgb_test_metrics: dict[str, float | None] | None = None
+    if HAS_XGBOOST:
+        xgb_model = _make_xgboost_regressor(random_state=random_state).fit(X_train, y_train)
+        train_pred_xgb = xgb_model.predict(X_train)
+        test_pred_xgb = xgb_model.predict(X_test)
+        xgb_train_metrics = _regression_metrics(y_train, train_pred_xgb)
+        xgb_test_metrics = _regression_metrics(y_test, test_pred_xgb)
+
+    group_cv_raw = _evaluate_group_kfold(examples, alpha=alpha, random_state=random_state)
+    winner, selection_criterion = _select_winner(
+        ridge_holdout=ridge_test_metrics,
+        xgb_holdout=xgb_test_metrics,
+        group_cv=group_cv_raw,
+    )
+
+    if winner == "xgboost" and xgb_model is not None and test_pred_xgb is not None:
+        selected_model = xgb_model
+        selected_algorithm = f"XGBRegressor(n_estimators=50, max_depth=2, learning_rate=0.05)"
+        selected_version = XGBOOST_MODEL_VERSION
+        selected_train_metrics = xgb_train_metrics
+        selected_test_metrics = xgb_test_metrics
+        selected_test_preds = test_pred_xgb
+        oof_winner_pred = group_cv_raw.get("_oof_xgboost_pred") if group_cv_raw else None
+    else:
+        winner = "ridge"
+        selected_model = ridge_model
+        selected_algorithm = "StandardScaler + Ridge"
+        selected_version = RIDGE_MODEL_VERSION
+        selected_train_metrics = ridge_train_metrics
+        selected_test_metrics = ridge_test_metrics
+        selected_test_preds = test_pred_ridge
+        oof_winner_pred = group_cv_raw.get("_oof_ridge_pred") if group_cv_raw else None
+
+    if group_cv_raw is not None and oof_winner_pred is not None:
+        uncertainty = _compute_residual_std_error(
+            group_cv_raw["_oof_true"],
+            oof_winner_pred,
+            method="out_of_fold_residual_std_error",
+        )
+    else:
+        uncertainty = _compute_residual_std_error(
+            y_test,
+            selected_test_preds,
+            method="holdout_residual_std_error",
+        )
+
+    group_cv: dict[str, Any] | None = None
+    if group_cv_raw is not None:
+        group_cv = {
+            k: v for k, v in group_cv_raw.items() if not k.startswith("_")
+        }
+
+    test_predictions: list[dict[str, Any]] = []
+    for pos, i in enumerate(test_idx):
+        row_pred: dict[str, Any] = {
+            "creator_id": examples[i]["creator_id"],
+            "campaign_id": examples[i]["campaign_id"],
+            "actual": float(y_test[pos]),
+            "baseline_predicted": float(test_pred_baseline[pos]),
+            "ridge_predicted": float(test_pred_ridge[pos]),
+            "selected_predicted": float(selected_test_preds[pos]),
+        }
+        if test_pred_xgb is not None:
+            row_pred["xgboost_predicted"] = float(test_pred_xgb[pos])
+        test_predictions.append(row_pred)
+
+    holdout_payload: dict[str, Any] = {
+        "train_creator_ids": [examples[i]["creator_id"] for i in train_idx],
+        "test_creator_ids": [examples[i]["creator_id"] for i in test_idx],
+        "baseline_train": _regression_metrics(y_train, train_pred_baseline),
+        "baseline_test": _regression_metrics(y_test, test_pred_baseline),
+        "ridge_train": ridge_train_metrics,
+        "ridge_test": ridge_test_metrics,
+        "selected_model": winner,
+        "selected_train": selected_train_metrics,
+        "selected_test": selected_test_metrics,
+        "test_predictions": test_predictions,
+    }
+    if xgb_train_metrics is not None and xgb_test_metrics is not None:
+        holdout_payload["xgboost_train"] = xgb_train_metrics
+        holdout_payload["xgboost_test"] = xgb_test_metrics
+
+    candidates_comparison: dict[str, Any] = {
+        "baseline_mean": {
+            "algorithm": "DummyRegressor(strategy='mean')",
+            "holdout_test": holdout_payload["baseline_test"],
+            "campaign_group_cv": group_cv["overall_baseline"] if group_cv else None,
+        },
+        "ridge": {
+            "algorithm": "StandardScaler + Ridge",
+            "holdout_test": ridge_test_metrics,
+            "campaign_group_cv": group_cv["overall_ridge"] if group_cv else None,
+        },
+    }
+    if xgb_test_metrics is not None:
+        candidates_comparison["xgboost"] = {
+            "algorithm": "XGBRegressor(n_estimators=50, max_depth=2, learning_rate=0.05)",
+            "holdout_test": xgb_test_metrics,
+            "campaign_group_cv": group_cv.get("overall_xgboost") if group_cv else None,
+        }
 
     metadata = loaded_dataset.get("metadata", {})
     evaluation = {
@@ -243,42 +460,44 @@ def train_creator_model(
             "mean": float(np.mean(y_all)),
             "std": float(np.std(y_all)),
         },
-        "holdout": {
-            "train_creator_ids": [examples[i]["creator_id"] for i in train_idx],
-            "test_creator_ids": [examples[i]["creator_id"] for i in test_idx],
-            "baseline_train": _regression_metrics(y_train, train_pred_baseline),
-            "baseline_test": _regression_metrics(y_test, test_pred_baseline),
-            "ridge_train": _regression_metrics(y_train, train_pred_model),
-            "ridge_test": _regression_metrics(y_test, test_pred_model),
-            "test_predictions": [
-                {
-                    "creator_id": examples[i]["creator_id"],
-                    "campaign_id": examples[i]["campaign_id"],
-                    "actual": float(y_test[pos]),
-                    "baseline_predicted": float(test_pred_baseline[pos]),
-                    "ridge_predicted": float(test_pred_model[pos]),
-                }
-                for pos, i in enumerate(test_idx)
-            ],
-        },
+        "holdout": holdout_payload,
         "campaign_group_cv": group_cv,
+        "model_comparison": {
+            "winner": winner,
+            "selection_criterion": selection_criterion,
+            "xgboost_available": bool(HAS_XGBOOST),
+            "xgboost_version": _XGBOOST_VERSION,
+            "reliable_cv": bool(len(examples) >= 30 and len(feature_names) <= len(train_idx)),
+            "sample_size_warning": (
+                f"Dataset is too small/sparse for reliable CV ({len(examples)} rows, "
+                f"{len(train_idx)} train, {len(feature_names)} encoded features); "
+                "metrics are pipeline-validation checks only."
+                if len(examples) < 30 or len(feature_names) > len(train_idx)
+                else None
+            ),
+            "candidates": candidates_comparison,
+        },
+        "uncertainty": uncertainty,
         "limitations": [
             "Preliminary pipeline-validation result only; not reliable for real-world accuracy claims.",
             "Trained on a very small synthetic fixture where outcomes are deterministically derived.",
+            "Uncertainty bounds are symmetric residual standard error approximations from a tiny validation set.",
         ],
     }
 
     return {
-        "model_version": MODEL_VERSION,
+        "model_version": selected_version,
         "target_name": TARGET_NAME,
         "target_definition": TARGET_DEFINITION,
-        "algorithm": "StandardScaler + Ridge",
+        "algorithm": selected_algorithm,
+        "selected_model_key": winner,
         "baseline_algorithm": "DummyRegressor(strategy='mean')",
         "random_state": int(random_state),
         "alpha": float(alpha),
         "feature_names": feature_names,
         "preprocessor_state": preprocessor.state_dict(),
-        "model": model,
+        "uncertainty": uncertainty,
+        "model": selected_model,
         "baseline_model": baseline,
         "evaluation": evaluation,
     }
@@ -404,17 +623,39 @@ def predict_creator_performance(
     bundle: Mapping[str, Any] | None = None,
     model_path: str | Path = DEFAULT_MODEL_PATH,
 ) -> dict[str, Any]:
-    """Predict ``campaign_engagement_rate`` clipped to ``[0.0, 1.0]``."""
+    """Predict ``campaign_engagement_rate`` clipped to ``[0.0, 1.0]`` with honest RSE bounds."""
     raw_prediction, loaded_bundle = predict_creator_performance_raw(
         creator_features, bundle=bundle, model_path=model_path
     )
     prediction = min(1.0, max(0.0, raw_prediction)) if math.isfinite(raw_prediction) else raw_prediction
     is_synthetic = bool(loaded_bundle.get("evaluation", {}).get("is_synthetic", False))
+
+    uncertainty = loaded_bundle.get("uncertainty") or loaded_bundle.get("evaluation", {}).get("uncertainty")
+    interval_low: float | None = None
+    interval_high: float | None = None
+    residual_std_error: float | None = None
+    uncertainty_method: str | None = None
+    if isinstance(uncertainty, Mapping) and math.isfinite(prediction):
+        raw_rse = _to_finite_float(uncertainty.get("residual_std_error"))
+        raw_z = _to_finite_float(uncertainty.get("z_score"))
+        z_score = raw_z if raw_z is not None and raw_z > 0 else PREDICTION_INTERVAL_Z
+        if raw_rse is not None and raw_rse >= 0:
+            residual_std_error = raw_rse
+            uncertainty_method = str(uncertainty.get("method") or "residual_std_error")
+            margin = z_score * raw_rse
+            interval_low = min(1.0, max(0.0, prediction - margin))
+            interval_high = min(1.0, max(0.0, prediction + margin))
+
     return {
         "target": str(loaded_bundle["target_name"]),
         "predicted_value": prediction,
         "model_version": str(loaded_bundle["model_version"]),
+        "algorithm": str(loaded_bundle.get("algorithm") or "unknown"),
         "is_synthetic_baseline": is_synthetic,
+        "prediction_interval_low": interval_low,
+        "prediction_interval_high": interval_high,
+        "residual_std_error": residual_std_error,
+        "uncertainty_method": uncertainty_method,
     }
 
 
@@ -422,15 +663,22 @@ def main() -> None:
     bundle = train_creator_model()
     model_path, metadata_path = save_creator_model(bundle)
     evaluation = bundle["evaluation"]
-    print(f"Saved model: {model_path}")
+    print(f"Saved model: {model_path} ({bundle['algorithm']}, version={bundle['model_version']})")
     print(f"Saved metadata: {metadata_path}")
+    print("Model comparison:")
+    print(json.dumps(evaluation["model_comparison"], indent=2))
+    print("Uncertainty:")
+    print(json.dumps(evaluation["uncertainty"], indent=2))
     print(json.dumps(evaluation["holdout"], indent=2))
     if evaluation["campaign_group_cv"] is not None:
-        print("Campaign GroupKFold overall:")
-        print(json.dumps({
+        summary: dict[str, Any] = {
             "baseline": evaluation["campaign_group_cv"]["overall_baseline"],
             "ridge": evaluation["campaign_group_cv"]["overall_ridge"],
-        }, indent=2))
+        }
+        if "overall_xgboost" in evaluation["campaign_group_cv"]:
+            summary["xgboost"] = evaluation["campaign_group_cv"]["overall_xgboost"]
+        print("Campaign GroupKFold overall:")
+        print(json.dumps(summary, indent=2))
 
 
 if __name__ == "__main__":

@@ -104,6 +104,8 @@ def _sanitize_evaluation_report(report: dict[str, Any]) -> dict[str, Any]:
             "comparison_vs_baseline": holdout.get("comparison_vs_baseline"),
         },
         "campaign_group_cv": group_cv,
+        "model_comparison": creator_eval.get("model_comparison"),
+        "uncertainty": creator_eval.get("uncertainty"),
     }
     sanitized_campaign_eval: dict[str, Any] = {
         "campaign_count": campaign_eval.get("campaign_count"),
@@ -142,8 +144,9 @@ def _sanitize_evaluation_report(report: dict[str, Any]) -> dict[str, Any]:
     dependencies=[Depends(compute_rate_limit("ml_predict_creator"))],
     summary="Predict creator campaign engagement rate (preliminary)",
     description=(
-        "Uses the saved M3.3 Ridge regression model on pre-campaign creator features. "
-        "Predictions from the synthetic baseline model are preliminary."
+        "Uses the saved M3.3 winning regression model (Ridge vs XGBoost comparison) "
+        "on pre-campaign creator features, with validation-set residual standard error "
+        "prediction intervals. Predictions from the synthetic baseline model are preliminary."
     ),
 )
 def predict_creator(
@@ -163,8 +166,13 @@ def predict_creator(
         target=result["target"],
         predicted_value=result["predicted_value"],
         model_version=result["model_version"],
+        algorithm=result.get("algorithm"),
         is_preliminary=True,
         is_synthetic=is_synthetic,
+        prediction_interval_low=result.get("prediction_interval_low"),
+        prediction_interval_high=result.get("prediction_interval_high"),
+        residual_std_error=result.get("residual_std_error"),
+        uncertainty_method=result.get("uncertainty_method"),
     )
 
 

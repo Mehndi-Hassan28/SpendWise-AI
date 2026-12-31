@@ -126,3 +126,32 @@ class CreatorModelTests(unittest.TestCase):
         tiny["campaign_results"] = tiny["campaign_results"][:2]
         with self.assertRaises(ValueError):
             train_creator_model(tiny)
+
+    def test_model_comparison_and_honest_uncertainty_bounds(self) -> None:
+        dataset = load_dataset()
+        bundle = train_creator_model(dataset, test_size=0.25, random_state=RANDOM_STATE)
+        evaluation = bundle["evaluation"]
+
+        comparison = evaluation["model_comparison"]
+        self.assertIn(comparison["winner"], {"ridge", "xgboost"})
+        self.assertFalse(comparison["reliable_cv"])
+        self.assertIsNotNone(comparison["sample_size_warning"])
+        self.assertIn("baseline_mean", comparison["candidates"])
+        self.assertIn("ridge", comparison["candidates"])
+        if comparison["xgboost_available"]:
+            self.assertIn("xgboost", comparison["candidates"])
+
+        uncertainty = bundle["uncertainty"]
+        self.assertEqual(uncertainty["method"], "out_of_fold_residual_std_error")
+        self.assertIsNotNone(uncertainty["residual_std_error"])
+        self.assertGreaterEqual(uncertainty["residual_std_error"], 0.0)
+        self.assertEqual(uncertainty["n_residuals"], 8)
+
+        sample_features = build_creator_prediction_features(dataset)[0]["features"]
+        pred = predict_creator_performance(sample_features, bundle=bundle)
+        self.assertIsNotNone(pred["prediction_interval_low"])
+        self.assertIsNotNone(pred["prediction_interval_high"])
+        self.assertGreaterEqual(pred["prediction_interval_low"], 0.0)
+        self.assertLessEqual(pred["prediction_interval_high"], 1.0)
+        self.assertLessEqual(pred["prediction_interval_low"], pred["predicted_value"])
+        self.assertGreaterEqual(pred["prediction_interval_high"], pred["predicted_value"])

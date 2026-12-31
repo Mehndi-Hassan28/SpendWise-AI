@@ -3,6 +3,7 @@
   "target_name": "campaign_engagement_rate",
   "target_definition": "engagements / impressions from final campaign_results",
   "algorithm": "StandardScaler + Ridge",
+  "selected_model_key": "ridge",
   "baseline_algorithm": "DummyRegressor(strategy='mean')",
   "random_state": 42,
   "alpha": 1.0,
@@ -199,6 +200,13 @@
       ]
     }
   },
+  "uncertainty": {
+    "method": "out_of_fold_residual_std_error",
+    "residual_std_error": 0.00813310361056133,
+    "z_score": 1.96,
+    "n_residuals": 8,
+    "note": "Symmetric +/- 1.96 * residual_std_error interval clipped to [0, 1]. Computed from validation residuals (out_of_fold_residual_std_error); approximate and preliminary due to small synthetic sample size."
+  },
   "evaluation": {
     "dataset_version": "m3.1-synthetic-v1",
     "is_synthetic": true,
@@ -239,13 +247,24 @@
       },
       "ridge_train": {
         "mae": 0.00021071502561630212,
-        "rmse": 0.00022937183471336966,
+        "rmse": 0.0002293718347133689,
         "r2": 0.9998228627203306
       },
       "ridge_test": {
-        "mae": 0.0037709185542261284,
-        "rmse": 0.004593680041420332,
-        "r2": 0.8475250628952932
+        "mae": 0.003770918554226125,
+        "rmse": 0.004593680041420331,
+        "r2": 0.8475250628952933
+      },
+      "selected_model": "ridge",
+      "selected_train": {
+        "mae": 0.00021071502561630212,
+        "rmse": 0.0002293718347133689,
+        "r2": 0.9998228627203306
+      },
+      "selected_test": {
+        "mae": 0.003770918554226125,
+        "rmse": 0.004593680041420331,
+        "r2": 0.8475250628952933
       },
       "test_predictions": [
         {
@@ -253,16 +272,30 @@
           "campaign_id": "35825fea-c4ac-5007-be4d-6ab3c49e48c1",
           "actual": 0.05906756756756757,
           "baseline_predicted": 0.06290911420562954,
-          "ridge_predicted": 0.06546185601190387
+          "ridge_predicted": 0.06546185601190387,
+          "selected_predicted": 0.06546185601190387,
+          "xgboost_predicted": 0.06655855476856232
         },
         {
           "creator_id": "9fc6e21f-96ef-5d75-a72d-573a8dae791a",
           "campaign_id": "e77e66e3-af76-5c1d-acc7-13ad7217d774",
           "actual": 0.03553921568627451,
           "baseline_predicted": 0.06290911420562954,
-          "ridge_predicted": 0.03668676435039047
+          "ridge_predicted": 0.03668676435039046,
+          "selected_predicted": 0.03668676435039046,
+          "xgboost_predicted": 0.046160195022821426
         }
-      ]
+      ],
+      "xgboost_train": {
+        "mae": 0.0032030584651511172,
+        "rmse": 0.004025849332657586,
+        "r2": 0.945431146570938
+      },
+      "xgboost_test": {
+        "mae": 0.009055983268770832,
+        "rmse": 0.0091902146686795,
+        "r2": 0.3897211912978584
+      }
     },
     "campaign_group_cv": {
       "n_splits": 2,
@@ -280,9 +313,14 @@
             "r2": -0.8178214538165816
           },
           "ridge": {
-            "mae": 0.0036578666600285362,
-            "rmse": 0.005095669215015555,
-            "r2": 0.9093598175236072
+            "mae": 0.0036578666600285414,
+            "rmse": 0.005095669215015557,
+            "r2": 0.9093598175236071
+          },
+          "xgboost": {
+            "mae": 0.011464910935199031,
+            "rmse": 0.012431091864342235,
+            "r2": 0.46056780022909116
           }
         },
         {
@@ -301,6 +339,11 @@
             "mae": 0.007576787538695687,
             "rmse": 0.009475867260908776,
             "r2": 0.5564202816183339
+          },
+          "xgboost": {
+            "mae": 0.007594304508649358,
+            "rmse": 0.008685465103570945,
+            "r2": 0.6273338871643908
           }
         }
       ],
@@ -310,14 +353,76 @@
         "r2": -0.5798703100369074
       },
       "overall_ridge": {
-        "mae": 0.0056173270993621115,
-        "rmse": 0.007607821800463653,
+        "mae": 0.005617327099362114,
+        "rmse": 0.0076078218004636535,
         "r2": 0.8089926459678605
+      },
+      "overall_xgboost": {
+        "mae": 0.009529607721924195,
+        "rmse": 0.010723090715951823,
+        "r2": 0.6205370438777507
       }
+    },
+    "model_comparison": {
+      "winner": "ridge",
+      "selection_criterion": "lowest_campaign_group_cv_rmse",
+      "xgboost_available": true,
+      "xgboost_version": "3.5.0",
+      "reliable_cv": false,
+      "sample_size_warning": "Dataset is too small/sparse for reliable CV (8 rows, 6 train, 86 encoded features); metrics are pipeline-validation checks only.",
+      "candidates": {
+        "baseline_mean": {
+          "algorithm": "DummyRegressor(strategy='mean')",
+          "holdout_test": {
+            "mae": 0.015605722578708504,
+            "rmse": 0.019543142346257907,
+            "r2": -1.7597247504868236
+          },
+          "campaign_group_cv": {
+            "mae": 0.019181020288617,
+            "rmse": 0.02187993392065614,
+            "r2": -0.5798703100369074
+          }
+        },
+        "ridge": {
+          "algorithm": "StandardScaler + Ridge",
+          "holdout_test": {
+            "mae": 0.003770918554226125,
+            "rmse": 0.004593680041420331,
+            "r2": 0.8475250628952933
+          },
+          "campaign_group_cv": {
+            "mae": 0.005617327099362114,
+            "rmse": 0.0076078218004636535,
+            "r2": 0.8089926459678605
+          }
+        },
+        "xgboost": {
+          "algorithm": "XGBRegressor(n_estimators=50, max_depth=2, learning_rate=0.05)",
+          "holdout_test": {
+            "mae": 0.009055983268770832,
+            "rmse": 0.0091902146686795,
+            "r2": 0.3897211912978584
+          },
+          "campaign_group_cv": {
+            "mae": 0.009529607721924195,
+            "rmse": 0.010723090715951823,
+            "r2": 0.6205370438777507
+          }
+        }
+      }
+    },
+    "uncertainty": {
+      "method": "out_of_fold_residual_std_error",
+      "residual_std_error": 0.00813310361056133,
+      "z_score": 1.96,
+      "n_residuals": 8,
+      "note": "Symmetric +/- 1.96 * residual_std_error interval clipped to [0, 1]. Computed from validation residuals (out_of_fold_residual_std_error); approximate and preliminary due to small synthetic sample size."
     },
     "limitations": [
       "Preliminary pipeline-validation result only; not reliable for real-world accuracy claims.",
-      "Trained on a very small synthetic fixture where outcomes are deterministically derived."
+      "Trained on a very small synthetic fixture where outcomes are deterministically derived.",
+      "Uncertainty bounds are symmetric residual standard error approximations from a tiny validation set."
     ]
   }
 }

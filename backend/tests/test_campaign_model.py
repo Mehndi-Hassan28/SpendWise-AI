@@ -153,3 +153,18 @@ class CampaignModelTests(unittest.TestCase):
         self.assertEqual(pred_low["expected_engagements"], 0.0)
         self.assertEqual(pred_low["expected_engagement_rate"], 0.0)
         self.assertIsNone(pred_low["expected_cost_per_engagement_usd"])
+
+    def test_propagates_residual_std_error_bounds_honestly(self) -> None:
+        bundle = load_creator_model()
+        dataset = load_dataset()
+        preds = predict_campaigns_from_dataset(dataset, bundle=bundle)
+        for pred in preds:
+            if bundle.get("uncertainty", {}).get("residual_std_error") is not None:
+                self.assertIsNotNone(pred["residual_std_error"])
+                self.assertIsNotNone(pred["expected_engagement_rate_low"])
+                self.assertIsNotNone(pred["expected_engagement_rate_high"])
+                self.assertLessEqual(pred["expected_engagement_rate_low"], pred["expected_engagement_rate"])
+                self.assertGreaterEqual(pred["expected_engagement_rate_high"], pred["expected_engagement_rate"])
+                self.assertLessEqual(pred["expected_engagements_low"], pred["expected_engagements"])
+                self.assertGreaterEqual(pred["expected_engagements_high"], pred["expected_engagements"])
+                self.assertIn("not predicted by ML", pred["uncertainty_note"])

@@ -57,8 +57,13 @@ class CreatorPredictionResponse(BaseModel):
     target: str
     predicted_value: float
     model_version: str
+    algorithm: str | None = None
     is_preliminary: bool
     is_synthetic: bool
+    prediction_interval_low: float | None = None
+    prediction_interval_high: float | None = None
+    residual_std_error: float | None = None
+    uncertainty_method: str | None = None
 
 
 class CampaignInput(BaseModel):
@@ -104,6 +109,8 @@ class CampaignCreatorPredictionItem(BaseModel):
     creator_id: str | None
     raw_predicted_engagement_rate: float
     predicted_engagement_rate: float
+    prediction_interval_low: float | None = None
+    prediction_interval_high: float | None = None
     was_clipped: bool
     avg_views: float | None
     deliverables_count: float | None
@@ -147,7 +154,14 @@ class CampaignPredictionResponse(BaseModel):
     impressions_creator_count: int
     expected_impressions: float | None
     expected_engagements: float | None
+    expected_engagements_low: float | None = None
+    expected_engagements_high: float | None = None
     expected_engagement_rate: float | None
+    expected_engagement_rate_low: float | None = None
+    expected_engagement_rate_high: float | None = None
+    residual_std_error: float | None = None
+    uncertainty_method: str | None = None
+    uncertainty_note: str | None = None
     expected_cpm_usd: float | None
     expected_cost_per_engagement_usd: float | None
     campaign_context: CampaignContextResponse
