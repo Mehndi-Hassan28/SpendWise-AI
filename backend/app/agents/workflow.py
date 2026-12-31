@@ -8,19 +8,45 @@ those returned results.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from contextvars import ContextVar
 from functools import lru_cache
+import json
+import logging
+import math
+import time
 from typing import Any, Literal, Protocol, TypedDict
 
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic import ValidationError
 from langgraph.graph import END, START, StateGraph
 
+from app.agents.creator_risk import (
+    CreatorRiskAssessment,
+    CreatorRiskProvider,
+    resolve_optional_creator_risk,
+)
+from app.agents.evidence_ledger import (
+    EvidenceLedger,
+    PRELIMINARY_CAVEAT_TEXT,
+    SYNTHETIC_CAVEAT_TEXT,
+    build_evidence_ledger,
+    extract_risk_evidence_items,
+    format_allocation_metrics_text,
+    format_allocation_roster_text,
+    format_campaign_prediction_text,
+    format_provenance_label,
+    sanitize_text,
+    strip_control_chars,
+)
 from app.agents.llm_adapter import (
+    AdapterExecutionPolicy,
+    AdapterPermanentError,
     CampaignExplanationAdapter,
     CampaignExplanationInput,
-    CampaignExplanationOutput,
-    GroundedExplanationFact,
     MockCampaignExplanationAdapter,
+    default_adapter_registry,
+    execute_adapter_with_policy,
+    verify_grounded_adapter_output,
 )
 from app.ml.campaign_model import predict_campaign_performance
 from app.ml.risk_model import assess_campaign_risk
@@ -32,6 +58,149 @@ from app.schemas.ml import (
     CampaignRiskResponse,
 )
 from app.schemas.optimization import OptimizationProblemInput
+
+logger = logging.getLogger(__name__)
+
+# Explicit tolerance (USD) for cent-level floating-point rounding when checking
+# total_budget_usd == total_spending_usd + remaining_budget_usd.
+BUDGET_CONSISTENCY_TOLERANCE_USD = 0.01
+
+_WORKFLOW_REQUEST_ID: ContextVar[str | None] = ContextVar(
+    "workflow_request_id",
+    default=None,
+)
+
+
+def _validate_finite_non_negative(value: float | None, *, label: str) -> None:
+    """Reject NaN, infinity, and negative numeric values with a static error."""
+    if value is None:
+        return
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        raise ValueError(f"Invalid numeric value for {label}.")
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(f"{label} must be finite and non-negative.")
+
+
+def _validate_finite_unit_range(
+    value: float | None,
+    *,
+    label: str,
+    upper: float,
+) -> None:
+    """Reject NaN, infinity, negative, or out-of-range ratios/percentages."""
+    if value is None:
+        return
+    _validate_finite_non_negative(value, label=label)
+    if value > upper:
+        raise ValueError(f"{label} is outside the valid range.")
+
+
+def _validate_allocation_plan_numbers(plan: CreatorAllocationPlan) -> float:
+    """Validate nested allocation numeric fields and return spending + remaining budget."""
+    summary = plan.summary
+    if isinstance(summary.selected_creator_count, bool) or summary.selected_creator_count < 0:
+        raise ValueError("Allocation summary creator count must be non-negative.")
+    _validate_finite_non_negative(
+        summary.total_spending_usd,
+        label="allocation summary total spending",
+    )
+    _validate_finite_non_negative(
+        summary.remaining_budget_usd,
+        label="allocation summary remaining budget",
+    )
+    _validate_finite_non_negative(
+        summary.expected_impressions,
+        label="allocation summary expected impressions",
+    )
+    _validate_finite_non_negative(
+        summary.expected_engagements,
+        label="allocation summary expected engagements",
+    )
+    _validate_finite_unit_range(
+        summary.expected_engagement_rate,
+        label="allocation summary expected engagement rate",
+        upper=1.0,
+    )
+    if plan.objective_value is not None:
+        if (
+            not isinstance(plan.objective_value, (int, float))
+            or isinstance(plan.objective_value, bool)
+            or not math.isfinite(plan.objective_value)
+        ):
+            raise ValueError("Allocation objective value must be finite.")
+
+    for creator in plan.allocation_breakdown:
+        _validate_finite_non_negative(
+            creator.allocated_budget_usd,
+            label="creator allocated budget",
+        )
+        _validate_finite_unit_range(
+            creator.budget_allocation_percentage,
+            label="creator budget allocation percentage",
+            upper=100.0,
+        )
+        _validate_finite_non_negative(
+            creator.predicted_impressions,
+            label="creator predicted impressions",
+        )
+        _validate_finite_non_negative(
+            creator.predicted_engagements,
+            label="creator predicted engagements",
+        )
+        _validate_finite_unit_range(
+            creator.predicted_engagement_rate,
+            label="creator predicted engagement rate",
+            upper=1.0,
+        )
+
+    summary_total = summary.total_spending_usd + summary.remaining_budget_usd
+    if not math.isfinite(summary_total):
+        raise ValueError("Allocation budget totals must be finite.")
+    return summary_total
+
+
+def _log_workflow_event(level: int, event: str, **fields: Any) -> None:
+    """Emit a safe, allow-listed structured JSON log line without secrets or payloads."""
+    payload: dict[str, Any] = {"event": event}
+    for key, value in fields.items():
+        if value is None:
+            continue
+        if isinstance(value, (bool, int, float)):
+            payload[key] = value
+        else:
+            payload[key] = sanitize_text(str(value), max_length=128, fallback="unknown")
+    logger.log(level, json.dumps(payload, sort_keys=True, separators=(",", ":")))
+
+
+def _classify_error_category(errors: list[str], node_name: WorkflowNodeName) -> str:
+    """Map node failures to coarse, non-sensitive error categories for structured logs."""
+    joined = " ".join(errors).lower()
+    if "model artifact" in joined:
+        return "model_artifact_missing"
+    if "provenance" in joined:
+        return "provenance_mismatch"
+    if "no feasible" in joined or "infeasible" in joined:
+        return "infeasible"
+    if "validation" in joined or "invalid" in joined:
+        return "validation"
+    if "risk" in joined:
+        return "risk_assessment"
+    if "optimization" in joined or "allocation" in joined:
+        return "optimization"
+    if node_name == "generate_recommendation":
+        return "recommendation"
+    return "node_failed"
+
+
+class NodeTiming(BaseModel):
+    """Lightweight execution timing recorded for a single workflow node."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    node: WorkflowNodeName
+    status: Literal["ok", "failed"]
+    duration_ms: float = Field(ge=0)
+    error_category: str | None = None
 
 
 WorkflowStatus = Literal[
@@ -108,6 +277,39 @@ class RecommendationSummary(BaseModel):
     adapter_name: str = "deterministic_fallback"
     adapter_explanations: list[GroundedRecommendationExplanation] = Field(default_factory=list)
     adapter_warning: str | None = None
+    evidence_ledger: EvidenceLedger | None = None
+
+
+class CampaignExplanationRequest(BaseModel):
+    """Pre-computed M3/M4 results submitted to the decoupled explanation endpoint."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    allocation_plan: CreatorAllocationPlan
+    campaign_prediction: CampaignPredictionResponse | None = None
+    risk_assessment: CampaignRiskResponse | None = None
+    creator_risk_assessment: Any | None = None
+    total_budget_usd: float | None = Field(default=None, gt=0)
+    is_synthetic: bool | None = None
+    data_source: str | None = Field(default=None, min_length=1, max_length=128)
+    adapter_name: str | None = Field(default=None, min_length=1, max_length=64)
+
+
+class CampaignExplanationResponse(BaseModel):
+    """Structured response returned by the decoupled M5-B explanation endpoint."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    status: Literal["completed", "failed"]
+    campaign_id: str | None = None
+    is_synthetic: bool
+    is_preliminary: bool
+    data_source: str
+    provenance_label: str
+    warnings: list[str] = Field(default_factory=list)
+    errors: list[str] = Field(default_factory=list)
+    recommendation: RecommendationSummary | None = None
+    node_timings: list[NodeTiming] = Field(default_factory=list)
 
 
 class CampaignAnalysisState(BaseModel):
@@ -123,6 +325,7 @@ class CampaignAnalysisState(BaseModel):
     risk_assessment: CampaignRiskResponse | None = None
     allocation_plan: CreatorAllocationPlan | None = None
     recommendation: RecommendationSummary | None = None
+    node_timings: list[NodeTiming] = Field(default_factory=list)
 
 
 class WorkflowUpdate(TypedDict, total=False):
@@ -135,6 +338,7 @@ class WorkflowUpdate(TypedDict, total=False):
     risk_assessment: CampaignRiskResponse
     allocation_plan: CreatorAllocationPlan
     recommendation: RecommendationSummary
+    node_timings: list[NodeTiming]
 
 
 class WorkflowNode(Protocol):
@@ -423,45 +627,36 @@ def _risk_explanations(
 ) -> list[str]:
     """Format only fields returned by an existing risk assessment."""
 
-    if not risk_data:
-        return []
-    explanations: list[str] = []
-    score = risk_data.get("overall_risk_score")
-    level = risk_data.get("overall_risk_level")
-    if isinstance(score, (int, float)) and isinstance(level, str):
-        explanations.append(f"{label}: risk level {level}, score {score:.3f}.")
-    summary = risk_data.get("summary")
-    if isinstance(summary, str) and summary:
-        explanations.append(f"{label}: {summary}")
-
-    factors = risk_data.get("risk_factors")
-    if isinstance(factors, Mapping):
-        for name, factor in sorted(factors.items()):
-            if isinstance(factor, Mapping):
-                explanation = factor.get("explanation")
-                if isinstance(explanation, str) and explanation:
-                    explanations.append(f"{label} factor {name}: {explanation}")
-    return explanations
+    items = extract_risk_evidence_items(
+        label,
+        risk_data,
+        prefix="risk:temp",
+        source="workflow_recommendation",
+    )
+    return [item.text for item in items]
 
 
-def build_grounded_recommendation(
-    state: CampaignAnalysisState,
+def _build_recommendation_from_outputs(
+    *,
+    plan: CreatorAllocationPlan,
+    campaign_budget: float,
+    prediction: CampaignPredictionResponse | None,
+    risk_assessment: CampaignRiskResponse | None,
 ) -> RecommendationSummary:
-    """Build deterministic explanations from prediction, risk, and M4.3 outputs."""
-
-    plan = state.allocation_plan
-    if plan is None or not plan.feasible:
+    """Build deterministic recommendation text from already-computed M3/M4 outputs."""
+    if not plan.feasible:
         raise ValueError("A feasible allocation plan is required for recommendations.")
 
     selected_ids = [item.creator_id for item in plan.allocation_breakdown]
     creator_explanations: list[CreatorPerformanceExplanation] = []
     key_points = [
-        f"M4.3 selected {plan.summary.selected_creator_count} creator(s) for the recommended allocation."
+        format_allocation_roster_text(plan.summary.selected_creator_count)
     ]
     caveats: list[str] = []
     suggestions: list[str] = []
 
     for creator in plan.allocation_breakdown:
+        display_creator_id = strip_control_chars(creator.creator_id).strip() or "creator"
         evidence: list[str] = [
             f"${creator.allocated_budget_usd:,.2f} allocated "
             f"({creator.budget_allocation_percentage:.2f}% of campaign budget)."
@@ -481,9 +676,9 @@ def build_grounded_recommendation(
         if not available_metrics:
             evidence.append("No per-creator predicted performance values were returned.")
             caveats.append(
-                f"Per-creator performance predictions are unavailable for {creator.creator_id}."
+                f"Per-creator performance predictions are unavailable for {display_creator_id}."
             )
-        explanation = f"Creator {creator.creator_id}: " + " ".join(evidence)
+        explanation = f"Creator {display_creator_id}: " + " ".join(evidence)
         creator_explanations.append(
             CreatorPerformanceExplanation(
                 creator_id=creator.creator_id,
@@ -498,7 +693,6 @@ def build_grounded_recommendation(
         key_points.append(explanation)
 
     summary = plan.summary
-    campaign_budget = state.request.optimization_problem.constraints.total_budget_usd
     budget_explanation = (
         f"M4.3 allocated ${summary.total_spending_usd:,.2f} of the "
         f"${campaign_budget:,.2f} "
@@ -510,37 +704,24 @@ def build_grounded_recommendation(
             f"${summary.remaining_budget_usd:,.2f} remains unallocated under the current constraints; "
             "keep it as contingency or rerun allocation if campaign inputs or constraints change."
         )
-    allocation_metrics: list[str] = []
-    if summary.expected_impressions is not None:
-        allocation_metrics.append(f"{summary.expected_impressions:,.0f} expected impressions")
-    if summary.expected_engagements is not None:
-        allocation_metrics.append(f"{summary.expected_engagements:,.0f} expected engagements")
-    if summary.expected_engagement_rate is not None:
-        allocation_metrics.append(f"{summary.expected_engagement_rate:.2%} expected engagement rate")
-    if allocation_metrics:
-        key_points.append(
-            "M4.3 expected outcomes for the selected allocation: "
-            + ", ".join(allocation_metrics)
-            + ". These are predicted outcomes, not actual campaign results."
-        )
+    allocation_metrics_text = format_allocation_metrics_text(
+        expected_impressions=summary.expected_impressions,
+        expected_engagements=summary.expected_engagements,
+        expected_engagement_rate=summary.expected_engagement_rate,
+    )
+    if allocation_metrics_text is not None:
+        key_points.append(allocation_metrics_text)
     else:
         caveats.append("M4.3 returned no aggregate predicted performance metrics for the selected allocation.")
 
-    prediction = state.campaign_prediction
     if prediction is not None:
-        values: list[str] = []
-        if prediction.expected_impressions is not None:
-            values.append(f"{prediction.expected_impressions:,.0f} expected impressions")
-        if prediction.expected_engagements is not None:
-            values.append(f"{prediction.expected_engagements:,.0f} expected engagements")
-        if prediction.expected_engagement_rate is not None:
-            values.append(f"{prediction.expected_engagement_rate:.2%} expected engagement rate")
-        if values:
-            key_points.append(
-                "M3.4 campaign-level prediction for the original input creator set: "
-                + ", ".join(values)
-                + ". This is a prediction, not an actual campaign outcome."
-            )
+        prediction_text = format_campaign_prediction_text(
+            expected_impressions=prediction.expected_impressions,
+            expected_engagements=prediction.expected_engagements,
+            expected_engagement_rate=prediction.expected_engagement_rate,
+        )
+        if prediction_text is not None:
+            key_points.append(prediction_text)
         else:
             caveats.append("M3.4 returned no campaign-level performance metrics.")
         caveats.extend(prediction.warnings)
@@ -550,8 +731,8 @@ def build_grounded_recommendation(
     plan_risk = plan.campaign_risk_assessment
     risk_explanations = _risk_explanations("Selected allocation risk", plan_risk)
     state_risk_data = (
-        state.risk_assessment.model_dump(mode="json")
-        if state.risk_assessment is not None
+        risk_assessment.model_dump(mode="json")
+        if risk_assessment is not None
         else None
     )
     risk_explanations.extend(
@@ -575,23 +756,27 @@ def build_grounded_recommendation(
                         f"Provide data for {metric_name} to improve the {name} risk assessment."
                     )
 
-    if prediction is not None and prediction.is_preliminary:
-        caveats.append("Model-based performance outputs are preliminary predictions, not actual results.")
+    is_preliminary = bool(
+        (prediction is not None and prediction.is_preliminary)
+        or (risk_assessment is not None and risk_assessment.is_preliminary)
+        or (isinstance(plan_risk, Mapping) and plan_risk.get("is_preliminary") is True)
+    )
+    if is_preliminary:
+        caveats.append(PRELIMINARY_CAVEAT_TEXT)
     if plan.is_synthetic:
-        caveats.append("This workflow result uses synthetic data.")
-    caveats.extend(issue.message for issue in plan.warnings)
-    caveats = list(dict.fromkeys(caveats))
-    suggestions = list(dict.fromkeys(suggestions))
+        caveats.append(SYNTHETIC_CAVEAT_TEXT)
+    caveats.extend(sanitize_text(issue.message, max_length=2000, fallback="") for issue in plan.warnings)
+    caveats = [c for c in dict.fromkeys(sanitize_text(c, max_length=2000, fallback="") for c in caveats) if c]
+    suggestions = [s for s in dict.fromkeys(sanitize_text(s, max_length=2000, fallback="") for s in suggestions) if s]
     if not suggestions:
         suggestions.append("No additional change is suggested by the available prediction, risk, and allocation results.")
 
-    is_preliminary = bool(
-        (prediction is not None and prediction.is_preliminary)
-        or (state.risk_assessment is not None and state.risk_assessment.is_preliminary)
+    safe_data_source = sanitize_text(plan.data_source, max_length=128, fallback="unknown")
+    provenance_label = format_provenance_label(
+        is_synthetic=plan.is_synthetic,
+        is_preliminary=is_preliminary,
+        data_source=safe_data_source,
     )
-    provenance_parts = ["synthetic data" if plan.is_synthetic else "non-synthetic data"]
-    provenance_parts.append("preliminary predictions" if is_preliminary else "prediction status unavailable")
-    provenance_parts.append(f"source: {plan.data_source}")
     return RecommendationSummary(
         selected_creator_ids=selected_ids,
         total_allocated_budget_usd=summary.total_spending_usd,
@@ -604,50 +789,179 @@ def build_grounded_recommendation(
         actionable_suggestions=suggestions,
         is_preliminary=is_preliminary,
         is_synthetic=plan.is_synthetic,
-        data_source=plan.data_source,
-        provenance_label="; ".join(provenance_parts),
+        data_source=safe_data_source,
+        provenance_label=provenance_label,
+    )
+
+
+def build_grounded_recommendation(
+    state: CampaignAnalysisState,
+) -> RecommendationSummary:
+    """Build deterministic explanations from prediction, risk, and M4.3 outputs."""
+
+    plan = state.allocation_plan
+    if plan is None or not plan.feasible:
+        raise ValueError("A feasible allocation plan is required for recommendations.")
+
+    return _build_recommendation_from_outputs(
+        plan=plan,
+        campaign_budget=state.request.optimization_problem.constraints.total_budget_usd,
+        prediction=state.campaign_prediction,
+        risk_assessment=state.risk_assessment,
     )
 
 
 def _recommendation_adapter_input(
     recommendation: RecommendationSummary,
+    *,
+    state: CampaignAnalysisState | None = None,
 ) -> CampaignExplanationInput:
-    facts: list[GroundedExplanationFact] = []
+    return build_evidence_ledger(recommendation, state).to_adapter_input()
 
-    def add(category: str, fact_id: str, text: str | None) -> None:
-        if text:
-            facts.append(
-                GroundedExplanationFact(
-                    fact_id=fact_id,
-                    category=category,  # validated by the adapter input schema
-                    text=text,
-                )
+
+def _finalize_recommendation_with_adapter(
+    recommendation: RecommendationSummary,
+    *,
+    state: CampaignAnalysisState | None = None,
+    allocation_plan: CreatorAllocationPlan | None = None,
+    campaign_prediction: CampaignPredictionResponse | None = None,
+    risk_assessment: CampaignRiskResponse | None = None,
+    creator_risk_assessment: CreatorRiskAssessment | None = None,
+    adapter: CampaignExplanationAdapter | None = None,
+    adapter_name: str | None = None,
+    adapter_policy: AdapterExecutionPolicy | None = None,
+) -> tuple[RecommendationSummary, str | None]:
+    """Attach the Evidence Ledger and run the grounded explanation adapter with safe fallback."""
+    registry_warning: str | None = None
+    if adapter is not None:
+        active_adapter = adapter
+    else:
+        active_adapter, registry_warning = default_adapter_registry.resolve(adapter_name)
+        if registry_warning is not None:
+            _log_workflow_event(
+                logging.WARNING,
+                "adapter_registry_fallback",
+                request_id=_WORKFLOW_REQUEST_ID.get(),
+                error_category="adapter_unavailable",
             )
 
-    for index, explanation in enumerate(recommendation.creator_explanations):
-        add("creator_performance", f"creator_{index + 1}", explanation.explanation)
-    add("budget", "budget", recommendation.budget_explanation)
-    for index, explanation in enumerate(recommendation.risk_explanations):
-        add("risk", f"risk_{index + 1}", explanation)
-    for index, point in enumerate(recommendation.key_points):
-        if point not in {item.explanation for item in recommendation.creator_explanations}:
-            if point != recommendation.budget_explanation:
-                add("prediction", f"result_{index + 1}", point)
-    for index, suggestion in enumerate(recommendation.actionable_suggestions):
-        add("suggestion", f"suggestion_{index + 1}", suggestion)
-    for index, caveat in enumerate(recommendation.caveats):
-        add("caveat", f"caveat_{index + 1}", caveat)
-    add("provenance", "provenance", recommendation.provenance_label)
-    return CampaignExplanationInput(
-        facts=facts,
-        provenance_label=recommendation.provenance_label,
-    )
+    ledger_stage = "evidence_ledger"
+    attempts_used = 0
+    try:
+        ledger = build_evidence_ledger(
+            recommendation,
+            state,
+            allocation_plan=allocation_plan,
+            campaign_prediction=campaign_prediction,
+            risk_assessment=risk_assessment,
+            creator_risk_assessment=creator_risk_assessment,
+        )
+        updated_caveats = list(recommendation.caveats)
+        for mandatory_id in (
+            "caveat:evidence_truncated",
+            "caveat:creator_risk_distinction",
+            "caveat:creator_risk_preliminary",
+        ):
+            entry = ledger.get(mandatory_id)
+            if entry is not None and entry.text not in updated_caveats:
+                updated_caveats.append(entry.text)
+        if registry_warning is not None and registry_warning not in updated_caveats:
+            updated_caveats.append(registry_warning)
+        recommendation = recommendation.model_copy(
+            update={
+                "evidence_ledger": ledger,
+                "is_preliminary": ledger.is_preliminary,
+                "provenance_label": ledger.provenance_label,
+                "caveats": list(dict.fromkeys(updated_caveats)),
+            }
+        )
+        ledger_stage = "adapter"
+        adapter_input = ledger.to_adapter_input()
+        # Snapshot the allow-list before adapter code runs; an implementation
+        # must not be able to mutate the request and smuggle in new text.
+        facts_by_id = ledger.facts_by_id()
+        raw_output, attempts_used = execute_adapter_with_policy(
+            active_adapter,
+            adapter_input,
+            policy=adapter_policy,
+        )
+        ledger_stage = "grounding_verification"
+        ordered_ids = verify_grounded_adapter_output(
+            raw_output,
+            facts_by_id,
+            mandatory_fact_ids=ledger.mandatory_fact_ids(),
+        )
+        resolved_name = active_adapter.name.strip()
+        if not resolved_name:
+            raise AdapterPermanentError("Adapter name is empty.")
+        recommendation = recommendation.model_copy(update={
+            "adapter_name": resolved_name,
+            "adapter_explanations": [
+                GroundedRecommendationExplanation(
+                    fact_id=fact_id,
+                    text=facts_by_id[fact_id],
+                )
+                for fact_id in ordered_ids
+            ],
+            "adapter_warning": registry_warning,
+        })
+        return recommendation, registry_warning
+    except Exception as exc:
+        if ledger_stage == "evidence_ledger":
+            adapter_warning = (
+                "Evidence ledger construction failed; deterministic grounded "
+                f"recommendations were retained ({type(exc).__name__})."
+            )
+            _log_workflow_event(
+                logging.WARNING,
+                "evidence_ledger_fallback",
+                request_id=_WORKFLOW_REQUEST_ID.get(),
+                error_category="evidence_ledger",
+                error_type=type(exc).__name__,
+            )
+        elif ledger_stage == "grounding_verification":
+            adapter_warning = (
+                "Explanation adapter output failed grounding verification; deterministic grounded "
+                f"recommendations were retained ({type(exc).__name__})."
+            )
+            _log_workflow_event(
+                logging.WARNING,
+                "adapter_grounding_fallback",
+                request_id=_WORKFLOW_REQUEST_ID.get(),
+                error_category="grounding_verification",
+                error_type=type(exc).__name__,
+                attempts=attempts_used,
+            )
+        else:
+            adapter_warning = (
+                "Explanation adapter failed validation or execution; deterministic grounded "
+                f"recommendations were retained ({type(exc).__name__})."
+            )
+            _log_workflow_event(
+                logging.WARNING,
+                "adapter_fallback",
+                request_id=_WORKFLOW_REQUEST_ID.get(),
+                error_category="adapter",
+                error_type=type(exc).__name__,
+                attempts=attempts_used,
+            )
+        recommendation = recommendation.model_copy(update={
+            "adapter_name": "deterministic_fallback",
+            "adapter_explanations": [],
+            "adapter_warning": adapter_warning,
+            "caveats": list(dict.fromkeys([*recommendation.caveats, adapter_warning])),
+        })
+        return recommendation, adapter_warning
 
 
 def generate_recommendation_node(
     state: CampaignAnalysisState,
     *,
     adapter: CampaignExplanationAdapter | None = None,
+    adapter_name: str | None = None,
+    adapter_policy: AdapterExecutionPolicy | None = None,
+    creator_risk_assessment: Any = None,
+    creator_risk_provider: CreatorRiskProvider | None = None,
 ) -> WorkflowUpdate:
     """Add adapter-selected, allow-listed explanations with deterministic fallback."""
 
@@ -664,43 +978,32 @@ def generate_recommendation_node(
             f"Recommendation generation failed safely ({type(exc).__name__}).",
         )
 
-    active_adapter = adapter or MockCampaignExplanationAdapter()
-    try:
-        adapter_input = _recommendation_adapter_input(recommendation)
-        # Snapshot the allow-list before adapter code runs; an implementation
-        # must not be able to mutate the request and smuggle in new text.
-        facts_by_id = {fact.fact_id: fact.text for fact in adapter_input.facts}
-        adapter_output = CampaignExplanationOutput.model_validate(
-            active_adapter.generate(adapter_input)
+    resolved_creator_risk, cr_caveats, cr_error = resolve_optional_creator_risk(
+        precomputed=creator_risk_assessment,
+        provider=creator_risk_provider,
+        creator_ids=recommendation.selected_creator_ids,
+        expected_is_synthetic=recommendation.is_synthetic,
+    )
+    if cr_error is not None:
+        _log_workflow_event(
+            logging.WARNING,
+            "creator_risk_skipped",
+            request_id=_WORKFLOW_REQUEST_ID.get(),
+            error_category=cr_error,
         )
-        unknown_fact_ids = set(adapter_output.selected_fact_ids) - set(facts_by_id)
-        if unknown_fact_ids:
-            raise ValueError("Adapter referenced facts outside the allowed evidence set.")
-        adapter_name = active_adapter.name.strip()
-        if not adapter_name:
-            raise ValueError("Adapter name is empty.")
-        recommendation = recommendation.model_copy(update={
-            "adapter_name": adapter_name,
-            "adapter_explanations": [
-                GroundedRecommendationExplanation(
-                    fact_id=fact_id,
-                    text=facts_by_id[fact_id],
-                )
-                for fact_id in adapter_output.selected_fact_ids
-            ],
-        })
-        adapter_warning = None
-    except Exception as exc:
-        adapter_warning = (
-            "Explanation adapter failed validation or execution; deterministic grounded "
-            f"recommendations were retained ({type(exc).__name__})."
+    if cr_caveats:
+        recommendation = recommendation.model_copy(
+            update={"caveats": list(dict.fromkeys([*recommendation.caveats, *cr_caveats]))}
         )
-        recommendation = recommendation.model_copy(update={
-            "adapter_name": "deterministic_fallback",
-            "adapter_explanations": [],
-            "adapter_warning": adapter_warning,
-            "caveats": [*recommendation.caveats, adapter_warning],
-        })
+
+    recommendation, adapter_warning = _finalize_recommendation_with_adapter(
+        recommendation,
+        state=state,
+        creator_risk_assessment=resolved_creator_risk,
+        adapter=adapter,
+        adapter_name=adapter_name,
+        adapter_policy=adapter_policy,
+    )
 
     warnings = [*state.warnings, *recommendation.caveats]
     if adapter_warning is not None:
@@ -712,8 +1015,258 @@ def generate_recommendation_node(
     }
 
 
-def _graph_node(node: WorkflowNode):
-    """Adapt typed Pydantic-state node contracts to LangGraph's state mapping."""
+def explain_campaign_results(
+    request: CampaignExplanationRequest | Mapping[str, Any],
+    *,
+    adapter: CampaignExplanationAdapter | None = None,
+    adapter_name: str | None = None,
+    adapter_policy: AdapterExecutionPolicy | None = None,
+    creator_risk_provider: CreatorRiskProvider | None = None,
+    request_id: str | None = None,
+) -> CampaignExplanationResponse:
+    """Generate a grounded explanation directly from pre-computed M3/M4 outputs.
+
+    Does not invoke M3 prediction, M3 risk assessment, or M4 optimization.
+    """
+    started = time.monotonic()
+
+    def _reject(message: str, error_category: str) -> ValueError:
+        _log_workflow_event(
+            logging.WARNING,
+            "explain_rejected",
+            request_id=request_id,
+            error_category=error_category,
+            duration_ms=round((time.monotonic() - started) * 1000.0, 3),
+        )
+        return ValueError(message)
+
+    try:
+        validated = (
+            request
+            if isinstance(request, CampaignExplanationRequest)
+            else CampaignExplanationRequest.model_validate(request)
+        )
+    except ValidationError as exc:
+        raise _reject("Campaign explanation request is invalid.", "validation") from exc
+
+    plan = validated.allocation_plan
+    prediction = validated.campaign_prediction
+    risk_assessment = validated.risk_assessment
+
+    if validated.is_synthetic is not None and validated.is_synthetic != plan.is_synthetic:
+        raise _reject(
+            "Provided is_synthetic flag does not match the allocation plan provenance.",
+            "provenance_mismatch",
+        )
+    if validated.data_source is not None and validated.data_source != plan.data_source:
+        raise _reject(
+            "Provided data_source does not match the allocation plan provenance.",
+            "provenance_mismatch",
+        )
+    if prediction is not None and prediction.is_synthetic != plan.is_synthetic:
+        raise _reject(
+            "Campaign prediction provenance does not match the allocation plan.",
+            "provenance_mismatch",
+        )
+    if risk_assessment is not None and risk_assessment.is_synthetic != plan.is_synthetic:
+        raise _reject(
+            "Campaign risk assessment provenance does not match the allocation plan.",
+            "provenance_mismatch",
+        )
+
+    try:
+        summary_total = _validate_allocation_plan_numbers(plan)
+        if prediction is not None:
+            _validate_finite_non_negative(
+                prediction.expected_impressions,
+                label="campaign prediction expected impressions",
+            )
+            _validate_finite_non_negative(
+                prediction.expected_engagements,
+                label="campaign prediction expected engagements",
+            )
+            _validate_finite_unit_range(
+                prediction.expected_engagement_rate,
+                label="campaign prediction expected engagement rate",
+                upper=1.0,
+            )
+        if risk_assessment is not None:
+            _validate_finite_unit_range(
+                risk_assessment.overall_risk_score,
+                label="campaign risk score",
+                upper=1.0,
+            )
+    except ValueError as exc:
+        raise _reject(str(exc), "invalid_numeric_value") from exc
+
+    safe_data_source = sanitize_text(plan.data_source, max_length=128, fallback="unknown")
+    is_preliminary = bool(
+        (prediction is not None and prediction.is_preliminary)
+        or (risk_assessment is not None and risk_assessment.is_preliminary)
+        or (
+            isinstance(plan.campaign_risk_assessment, Mapping)
+            and plan.campaign_risk_assessment.get("is_preliminary") is True
+        )
+    )
+    provenance_label = format_provenance_label(
+        is_synthetic=plan.is_synthetic,
+        is_preliminary=is_preliminary,
+        data_source=safe_data_source,
+    )
+
+    if not plan.feasible:
+        duration_ms = round((time.monotonic() - started) * 1000.0, 3)
+        errors = [
+            "No feasible allocation plan was supplied; cannot generate a grounded allocation recommendation."
+        ]
+        errors.extend(
+            sanitize_text(issue.message, max_length=2000, fallback="")
+            for issue in plan.warnings
+            if issue.severity == "error"
+        )
+        errors = [e for e in dict.fromkeys(errors) if e]
+        warnings = [
+            sanitize_text(issue.message, max_length=2000, fallback="")
+            for issue in plan.warnings
+            if issue.severity == "warning"
+        ]
+        warnings = [w for w in dict.fromkeys(warnings) if w]
+        if plan.is_synthetic:
+            warnings.append(SYNTHETIC_CAVEAT_TEXT)
+        if is_preliminary:
+            warnings.append(PRELIMINARY_CAVEAT_TEXT)
+        warnings = list(dict.fromkeys(warnings))
+        timing = NodeTiming(
+            node="generate_recommendation",
+            status="failed",
+            duration_ms=duration_ms,
+            error_category="infeasible",
+        )
+        _log_workflow_event(
+            logging.INFO,
+            "explain_failed",
+            request_id=request_id,
+            workflow_status="failed",
+            error_category="infeasible",
+            duration_ms=duration_ms,
+            is_synthetic=plan.is_synthetic,
+            is_preliminary=is_preliminary,
+            data_source=safe_data_source,
+        )
+        return CampaignExplanationResponse(
+            status="failed",
+            campaign_id=plan.campaign_id,
+            is_synthetic=plan.is_synthetic,
+            is_preliminary=is_preliminary,
+            data_source=safe_data_source,
+            provenance_label=provenance_label,
+            warnings=warnings,
+            errors=errors,
+            recommendation=None,
+            node_timings=[timing],
+        )
+
+    if validated.total_budget_usd is not None:
+        if not math.isfinite(validated.total_budget_usd) or validated.total_budget_usd <= 0:
+            raise _reject(
+                "A positive finite campaign budget is required to explain an allocation plan.",
+                "invalid_budget",
+            )
+        if abs(validated.total_budget_usd - summary_total) > BUDGET_CONSISTENCY_TOLERANCE_USD:
+            raise _reject(
+                "Provided total_budget_usd does not match the sum of spending and remaining budget.",
+                "budget_mismatch",
+            )
+        campaign_budget = validated.total_budget_usd
+    else:
+        if not math.isfinite(summary_total) or summary_total <= 0:
+            raise _reject(
+                "A positive finite campaign budget is required to explain an allocation plan.",
+                "invalid_budget",
+            )
+        campaign_budget = summary_total
+
+    try:
+        recommendation = _build_recommendation_from_outputs(
+            plan=plan,
+            campaign_budget=campaign_budget,
+            prediction=prediction,
+            risk_assessment=risk_assessment,
+        )
+    except ValidationError as exc:
+        raise _reject(
+            "Recommendation output failed validation for the supplied allocation data.",
+            "validation",
+        ) from exc
+
+    resolved_creator_risk, cr_caveats, cr_error = resolve_optional_creator_risk(
+        precomputed=validated.creator_risk_assessment,
+        provider=creator_risk_provider,
+        creator_ids=recommendation.selected_creator_ids,
+        expected_is_synthetic=plan.is_synthetic,
+    )
+    if cr_error is not None:
+        _log_workflow_event(
+            logging.WARNING,
+            "creator_risk_skipped",
+            request_id=request_id,
+            error_category=cr_error,
+        )
+    if cr_caveats:
+        recommendation = recommendation.model_copy(
+            update={"caveats": list(dict.fromkeys([*recommendation.caveats, *cr_caveats]))}
+        )
+
+    request_id_token = _WORKFLOW_REQUEST_ID.set(request_id)
+    try:
+        recommendation, adapter_warning = _finalize_recommendation_with_adapter(
+            recommendation,
+            allocation_plan=plan,
+            campaign_prediction=prediction,
+            risk_assessment=risk_assessment,
+            creator_risk_assessment=resolved_creator_risk,
+            adapter=adapter,
+            adapter_name=adapter_name if adapter_name is not None else validated.adapter_name,
+            adapter_policy=adapter_policy,
+        )
+    finally:
+        _WORKFLOW_REQUEST_ID.reset(request_id_token)
+    duration_ms = round((time.monotonic() - started) * 1000.0, 3)
+    warnings = list(recommendation.caveats)
+    if adapter_warning is not None and adapter_warning not in warnings:
+        warnings.append(adapter_warning)
+    timing = NodeTiming(
+        node="generate_recommendation",
+        status="ok",
+        duration_ms=duration_ms,
+    )
+    _log_workflow_event(
+        logging.INFO,
+        "explain_completed",
+        request_id=request_id,
+        workflow_status="completed",
+        duration_ms=duration_ms,
+        is_synthetic=recommendation.is_synthetic,
+        is_preliminary=recommendation.is_preliminary,
+        data_source=recommendation.data_source,
+        adapter_name=recommendation.adapter_name,
+    )
+    return CampaignExplanationResponse(
+        status="completed",
+        campaign_id=plan.campaign_id,
+        is_synthetic=recommendation.is_synthetic,
+        is_preliminary=recommendation.is_preliminary,
+        data_source=recommendation.data_source,
+        provenance_label=recommendation.provenance_label,
+        warnings=list(dict.fromkeys(warnings)),
+        errors=[],
+        recommendation=recommendation,
+        node_timings=[timing],
+    )
+
+
+def _graph_node(node_name: WorkflowNodeName, node: WorkflowNode):
+    """Adapt typed Pydantic-state node contracts to LangGraph with safe timings and logging."""
 
     def invoke(raw_state: CampaignAnalysisState | Mapping[str, Any]) -> WorkflowUpdate:
         state = (
@@ -721,7 +1274,64 @@ def _graph_node(node: WorkflowNode):
             if isinstance(raw_state, CampaignAnalysisState)
             else CampaignAnalysisState.model_validate(raw_state)
         )
-        return node(state)
+        started = time.monotonic()
+        active_request_id = _WORKFLOW_REQUEST_ID.get()
+        try:
+            update = dict(node(state))
+        except Exception as exc:
+            duration_ms = round((time.monotonic() - started) * 1000.0, 3)
+            _log_workflow_event(
+                logging.ERROR,
+                "workflow_node_failed",
+                request_id=active_request_id,
+                node=node_name,
+                outcome="failed",
+                duration_ms=duration_ms,
+                error_category="unexpected",
+                error_type=type(exc).__name__,
+            )
+            raise
+
+        duration_ms = round((time.monotonic() - started) * 1000.0, 3)
+        node_status = update.get("status")
+        if node_status == "failed":
+            error_category = _classify_error_category(
+                list(update.get("errors", [])),
+                node_name,
+            )
+            timing = NodeTiming(
+                node=node_name,
+                status="failed",
+                duration_ms=duration_ms,
+                error_category=error_category,
+            )
+            _log_workflow_event(
+                logging.INFO,
+                "workflow_node_failed",
+                request_id=active_request_id,
+                node=node_name,
+                outcome="failed",
+                workflow_status="failed",
+                duration_ms=duration_ms,
+                error_category=error_category,
+            )
+        else:
+            timing = NodeTiming(
+                node=node_name,
+                status="ok",
+                duration_ms=duration_ms,
+            )
+            _log_workflow_event(
+                logging.INFO,
+                "workflow_node_completed",
+                request_id=active_request_id,
+                node=node_name,
+                outcome="ok",
+                workflow_status=node_status or state.status,
+                duration_ms=duration_ms,
+            )
+        update["node_timings"] = [*state.node_timings, timing]
+        return update  # type: ignore[return-value]
 
     return invoke
 
@@ -748,7 +1358,7 @@ def build_campaign_analysis_graph():
         "generate_recommendation": generate_recommendation_node,
     }
     for node_name in EXECUTABLE_NODE_NAMES:
-        builder.add_node(node_name, _graph_node(node_functions[node_name]))
+        builder.add_node(node_name, _graph_node(node_name, node_functions[node_name]))
 
     builder.add_edge(START, "validate_campaign_input")
     for node_name in EXECUTABLE_NODE_NAMES:
@@ -766,6 +1376,8 @@ def build_campaign_analysis_graph():
 
 def execute_campaign_analysis_workflow(
     request: CampaignAnalysisRequest | Mapping[str, Any],
+    *,
+    request_id: str | None = None,
 ) -> CampaignAnalysisState:
     """Execute campaign validation, prediction, risk, and budget allocation."""
 
@@ -778,8 +1390,61 @@ def execute_campaign_analysis_workflow(
     except ValidationError as exc:
         raise ValueError("Campaign analysis request is invalid.") from exc
 
-    initial_state = CampaignAnalysisState(request=validated_request)
-    final_state = build_campaign_analysis_graph().invoke(
-        initial_state.model_dump(mode="python")
+    started = time.monotonic()
+    _log_workflow_event(
+        logging.INFO,
+        "workflow_started",
+        request_id=request_id,
+        is_synthetic=validated_request.is_synthetic,
+        data_source=validated_request.data_source,
     )
-    return CampaignAnalysisState.model_validate(final_state)
+    initial_state = CampaignAnalysisState(request=validated_request)
+    request_id_token = _WORKFLOW_REQUEST_ID.set(request_id)
+    try:
+        final_state = build_campaign_analysis_graph().invoke(
+            initial_state.model_dump(mode="python")
+        )
+        validated_state = CampaignAnalysisState.model_validate(final_state)
+    except Exception as exc:
+        duration_ms = round((time.monotonic() - started) * 1000.0, 3)
+        _log_workflow_event(
+            logging.ERROR,
+            "workflow_failed",
+            request_id=request_id,
+            workflow_status="failed",
+            duration_ms=duration_ms,
+            error_category="unexpected",
+            error_type=type(exc).__name__,
+        )
+        raise
+    finally:
+        _WORKFLOW_REQUEST_ID.reset(request_id_token)
+
+    duration_ms = round((time.monotonic() - started) * 1000.0, 3)
+    if validated_state.status == "failed":
+        _log_workflow_event(
+            logging.INFO,
+            "workflow_failed",
+            request_id=request_id,
+            workflow_status=validated_state.status,
+            duration_ms=duration_ms,
+            error_category=(
+                validated_state.node_timings[-1].error_category
+                if validated_state.node_timings
+                else "node_failed"
+            ),
+            is_synthetic=validated_request.is_synthetic,
+            data_source=validated_request.data_source,
+        )
+    else:
+        _log_workflow_event(
+            logging.INFO,
+            "workflow_completed",
+            request_id=request_id,
+            workflow_status=validated_state.status,
+            duration_ms=duration_ms,
+            node_count=len(validated_state.node_timings),
+            is_synthetic=validated_request.is_synthetic,
+            data_source=validated_request.data_source,
+        )
+    return validated_state
