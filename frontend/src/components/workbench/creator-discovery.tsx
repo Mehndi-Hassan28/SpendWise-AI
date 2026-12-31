@@ -43,6 +43,7 @@ import { ErrorState } from "@/components/ui/error-state";
 import { LoadingState } from "@/components/ui/loading-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { ProvenanceTag } from "@/components/workbench/provenance-tag";
+import { MotionReveal } from "@/components/ui/motion-reveal";
 
 const PLATFORMS: Platform[] = ["instagram", "youtube", "tiktok", "x", "twitch"];
 const TIERS: CreatorTier[] = ["nano", "micro", "mid", "macro", "mega"];
@@ -274,6 +275,7 @@ export function CreatorDiscovery() {
 
   return (
     <main className="dashboard-content">
+      <MotionReveal className="creator-header-reveal">
       <PageHeader
         eyebrow="CREATORS, PROFILES & SNAPSHOTS"
         title="Creator Discovery"
@@ -289,6 +291,7 @@ export function CreatorDiscovery() {
           </>
         }
       />
+      </MotionReveal>
 
       {notice && (
         <div className="banner-success" role="status">

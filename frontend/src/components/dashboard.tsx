@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { motion, useReducedMotion } from "framer-motion";
 import {
   Activity,
   ArrowRight,
@@ -40,6 +41,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ProvenanceTag } from "@/components/workbench/provenance-tag";
+import { MotionReveal } from "@/components/ui/motion-reveal";
 
 const STATUS_ORDER: CampaignStatus[] = ["draft", "planned", "active", "completed", "cancelled"];
 const STATUS_COLORS: Record<CampaignStatus, string> = {
@@ -51,6 +53,7 @@ const STATUS_COLORS: Record<CampaignStatus, string> = {
 };
 
 function BudgetByStatusChart({ campaigns }: { campaigns: Campaign[] }) {
+  const reduceMotion = useReducedMotion();
   const buckets = useMemo(() => {
     const totals = new Map<CampaignStatus, { count: number; budget: number }>();
     for (const st of STATUS_ORDER) totals.set(st, { count: 0, budget: 0 });
@@ -100,14 +103,18 @@ function BudgetByStatusChart({ campaigns }: { campaigns: Campaign[] }) {
             const y = 152 - barHeight;
             return (
               <g key={b.status}>
-                <rect
+                <motion.rect
+                  initial={reduceMotion ? false : { scaleY: 0, opacity: 0.25 }}
+                  whileInView={{ scaleY: 1, opacity: b.budget > 0 ? 0.9 : 0.25 }}
+                  viewport={{ once: true, amount: 0.5 }}
+                  transition={{ duration: reduceMotion ? 0 : 0.52, delay: reduceMotion ? 0 : i * 0.07, ease: [0.22, 1, 0.36, 1] }}
+                  style={{ transformBox: "fill-box", transformOrigin: "center bottom" }}
                   x={x}
                   y={y}
                   width="64"
                   height={barHeight}
                   rx="6"
                   fill={STATUS_COLORS[b.status]}
-                  opacity={b.budget > 0 ? 0.9 : 0.25}
                 />
                 <text x={x + 32} y={y - 6} textAnchor="middle" className="bar-value">
                   {b.budget > 0 ? formatUsd(b.budget) : "$0"}
@@ -248,11 +255,12 @@ export function Dashboard() {
 
   return (
     <main className="dashboard-content">
-      <PageHeader
-        eyebrow={syntheticCampaigns > 0 ? "LIVE API · INCLUDES SYNTHETIC RECORDS" : "LIVE API WORKSPACE"}
-        title="Campaign Workbench Overview"
-        description="Real-time view of brands, campaigns, creators, ML model status, and optimization readiness from the SpendWise-AI FastAPI backend."
-        action={
+      <MotionReveal className="dashboard-header-reveal">
+        <PageHeader
+          eyebrow={syntheticCampaigns > 0 ? "LIVE API · INCLUDES SYNTHETIC RECORDS" : "LIVE API WORKSPACE"}
+          title="Campaign Workbench Overview"
+          description="Real-time view of brands, campaigns, creators, ML model status, and optimization readiness from the SpendWise-AI FastAPI backend."
+          action={
           <>
             <button type="button" className="secondary-button" onClick={() => void load()} disabled={loading}>
               <RefreshCw size={14} /> Refresh
@@ -261,8 +269,9 @@ export function Dashboard() {
               <Plus size={15} /> New Campaign
             </Link>
           </>
-        }
-      />
+          }
+        />
+      </MotionReveal>
 
       {error && (
         <div style={{ marginBottom: 16 }}>
@@ -275,43 +284,49 @@ export function Dashboard() {
       ) : (
         <>
           <div className="stats-grid">
-            <StatCard
+            <MotionReveal className="stat-reveal" delay={0.03} liftOnHover><StatCard
               title="Total campaign budget"
               value={formatUsd(totalBudget)}
+              countTo={totalBudget}
+              countPrefix="$"
+              countDecimals={2}
               change={`${campaignTotal} total`}
               note={campaignTotal > campaigns.length ? `showing first ${campaigns.length}` : "USD across workspace"}
               icon={DollarSign}
               tone="mint"
-            />
-            <StatCard
+            /></MotionReveal>
+            <MotionReveal className="stat-reveal" delay={0.08} liftOnHover><StatCard
               title="Active campaigns"
               value={String(activeCampaigns)}
+              countTo={activeCampaigns}
               change={`${syntheticCampaigns} synthetic`}
               note="live PostgreSQL records"
               icon={Activity}
               tone="blue"
-            />
-            <StatCard
+            /></MotionReveal>
+            <MotionReveal className="stat-reveal" delay={0.13} liftOnHover><StatCard
               title="Creators catalog"
               value={String(creatorTotal)}
+              countTo={creatorTotal}
               change={`${activeCreators} active`}
               note="in loaded page"
               icon={Users}
               tone="purple"
-            />
-            <StatCard
+            /></MotionReveal>
+            <MotionReveal className="stat-reveal" delay={0.18} liftOnHover><StatCard
               title="Brands"
               value={String(brandTotal)}
+              countTo={brandTotal}
               change={evalSummary ? `Model ${evalSummary.creator_model.model_version ?? "ready"}` : "Model offline"}
               note={evalSummary?.is_synthetic ? "synthetic baseline model" : "domain records"}
               icon={Building2}
               tone="indigo"
-            />
+            /></MotionReveal>
           </div>
 
           <div className="overview-grid">
-            <BudgetByStatusChart campaigns={campaigns} />
-            <section className="insight-card">
+            <MotionReveal className="chart-reveal" delay={0.07} liftOnHover><BudgetByStatusChart campaigns={campaigns} /></MotionReveal>
+            <MotionReveal className="insight-reveal" delay={0.12}><section className="insight-card">
               <div className="insight-header">
                 <div className="insight-icon">
                   <Sparkles size={15} />
@@ -368,11 +383,11 @@ export function Dashboard() {
                   AI Workbench <ArrowRight size={13} />
                 </Link>
               </div>
-            </section>
+            </section></MotionReveal>
           </div>
 
           <div className="lower-grid">
-            <section className="campaign-card">
+            <MotionReveal className="campaign-reveal" delay={0.04} liftOnHover><section className="campaign-card">
               <div className="card-heading">
                 <div>
                   <h2>Recent campaigns</h2>
@@ -389,9 +404,9 @@ export function Dashboard() {
                 emptyTitle="No campaigns yet"
                 emptyDescription="Create a brand and your first campaign to get started."
               />
-            </section>
+            </section></MotionReveal>
 
-            <section className="creator-card">
+            <MotionReveal className="creator-reveal" delay={0.1} liftOnHover><section className="creator-card">
               <div className="card-heading">
                 <div>
                   <h2>Creators</h2>
@@ -431,7 +446,7 @@ export function Dashboard() {
                   ))}
                 </div>
               )}
-            </section>
+            </section></MotionReveal>
           </div>
         </>
       )}

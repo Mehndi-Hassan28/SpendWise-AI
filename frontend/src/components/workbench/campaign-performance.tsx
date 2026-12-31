@@ -60,6 +60,7 @@ import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ProvenanceTag } from "@/components/workbench/provenance-tag";
+import { MotionReveal } from "@/components/ui/motion-reveal";
 
 const STATUSES: CampaignStatus[] = ["draft", "planned", "active", "completed", "cancelled"];
 const OBJECTIVES: CampaignObjective[] = ["awareness", "traffic", "conversions", "launch"];
@@ -407,6 +408,7 @@ export function CampaignPerformance() {
 
   return (
     <main className="dashboard-content">
+      <MotionReveal className="campaign-header-reveal">
       <PageHeader
         eyebrow="CAMPAIGN MANAGEMENT & PERFORMANCE"
         title="Campaigns & Results"
@@ -422,6 +424,7 @@ export function CampaignPerformance() {
           </>
         }
       />
+      </MotionReveal>
 
       <div className="filter-panel">
         <div className="search-bar">

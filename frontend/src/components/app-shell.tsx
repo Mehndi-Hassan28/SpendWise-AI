@@ -1,60 +1,90 @@
-﻿"use client";
+"use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import {
-  Activity,
-  CreditCard,
-  LayoutDashboard,
-  Menu,
-  PlusCircle,
-  ShieldCheck,
-  Sparkles,
-  Users,
-  X,
-} from "lucide-react";
+import { motion, useReducedMotion } from "framer-motion";
+import { Activity, Bell, ChevronDown, LayoutDashboard, Menu, MoreHorizontal, Sparkles, Users, X } from "lucide-react";
 import { API_BASE_URL, getHealth, getReady, listCampaigns } from "@/lib/api";
+import { SearchBar } from "@/components/ui/search-bar";
 
 type BackendState = "checking" | "online" | "degraded" | "offline";
 
-const workspaceLinks = [
-  { label: "Dashboard", href: "/", icon: LayoutDashboard },
-  { label: "Campaigns", href: "/campaigns/performance", icon: Activity },
-  { label: "New Campaign", href: "/campaigns/new", icon: PlusCircle },
-  { label: "Creators", href: "/creators", icon: Users },
-];
-
-const intelligenceLinks = [
-  { label: "Risk & ML", href: "/risk-analysis", icon: ShieldCheck },
-  { label: "Budget Optimizer", href: "/budget-optimization", icon: CreditCard },
-  { label: "AI Workbench", href: "/ai-recommendations", icon: Sparkles },
+const primaryLinks = [
+  { label: "Overview", href: "/dashboard", icon: LayoutDashboard, matches: ["/dashboard"] },
+  { label: "Campaigns", href: "/campaigns/performance", icon: Activity, matches: ["/campaigns"] },
+  { label: "Creators", href: "/creators", icon: Users, matches: ["/creators"] },
+  { label: "AI Studio", href: "/ai-studio", icon: Sparkles, matches: ["/ai-studio", "/ai-recommendations", "/risk-analysis", "/budget-optimization"] },
 ];
 
 function Brand() {
-  return (
-    <Link href="/" className="brand">
-      <div className="brand-mark">
-        <span />
-        <span />
-        <span />
-      </div>
-      <span>
-        spendwise<span className="brand-ai">.ai</span>
-      </span>
-    </Link>
-  );
+  return <Link href="/" className="brand" aria-label="SpendWise-AI home"><div className="brand-mark"><span /><span /><span /></div><span>spendwise<span className="brand-ai">.ai</span></span></Link>;
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const [open, setOpen] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [pointerInside, setPointerInside] = useState(false);
+  const [keyboardFocusWithin, setKeyboardFocusWithin] = useState(false);
   const [backendState, setBackendState] = useState<BackendState>("checking");
   const [campaignCount, setCampaignCount] = useState<number | null>(null);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const menuButtonRef = useRef<HTMLButtonElement>(null);
+  const wasMobileOpen = useRef(false);
+  const interactionMode = useRef<"pointer" | "keyboard">("pointer");
+  const reduceMotion = useReducedMotion();
+  const desktopExpanded = pointerInside || keyboardFocusWithin;
+  const pageNames: Record<string, string> = {
+    "/dashboard": "Overview",
+    "/campaigns/performance": "Campaigns",
+    "/campaigns/new": "Create campaign",
+    "/creators": "Creators",
+    "/ai-studio": "AI Studio",
+    "/ai-studio/trend-scout": "Trend Scout",
+    "/ai-studio/influencer-intel": "Influencer Intel",
+    "/ai-studio/campaign-auditor": "Campaign Auditor",
+    "/ai-studio/budget-optimization": "Budget Optimization",
+    "/ai-recommendations": "AI Recommendations",
+    "/risk-analysis": "Campaign Auditor",
+    "/budget-optimization": "Budget Optimization",
+  };
+  const statusLabel: Record<BackendState, string> = {
+    checking: "Checking API…",
+    online: "API Connected",
+    degraded: "API Degraded",
+    offline: "API Offline",
+  };
 
   useEffect(() => {
+    if (mobileOpen) closeButtonRef.current?.focus();
+    else if (wasMobileOpen.current) menuButtonRef.current?.focus();
+    wasMobileOpen.current = mobileOpen;
+  }, [mobileOpen]);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Tab") interactionMode.current = "keyboard";
+      if (event.key === "Escape") {
+        setMobileOpen(false);
+        setPointerInside(false);
+        setKeyboardFocusWithin(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
+
+  useEffect(() => {
+    setMobileOpen(false);
+    setPointerInside(false);
+    setKeyboardFocusWithin(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (pathname === "/") return;
     let active = true;
     async function probe() {
+      setBackendState("checking");
       try {
         await getHealth();
         try {
@@ -74,122 +104,49 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       }
     }
     void probe();
-    return () => {
-      active = false;
-    };
+    return () => { active = false; };
   }, [pathname]);
 
-  const statusLabel: Record<BackendState, string> = {
-    checking: "Checking API…",
-    online: "API Connected",
-    degraded: "API Degraded",
-    offline: "API Offline",
+  // The public marketing page has its own navigation and stays outside the workbench shell.
+  if (pathname === "/") return <>{children}</>;
+
+  const canHover = () => window.matchMedia("(min-width: 761px) and (hover: hover) and (pointer: fine)").matches;
+  const closeAfterPointerExit = (event: React.PointerEvent<HTMLElement>) => {
+    if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
+    setPointerInside(false);
+  };
+  const collapseAfterNavigation = () => {
+    setPointerInside(false);
+    setKeyboardFocusWithin(false);
+    setMobileOpen(false);
   };
 
-  const renderLinks = (items: typeof workspaceLinks) =>
-    items.map(({ label, href, icon: Icon }) => {
-      const active = pathname === href;
-      const badge = href === "/campaigns/performance" && campaignCount !== null ? String(campaignCount) : null;
-      return (
-        <Link
-          key={href}
-          href={href}
-          onClick={() => setOpen(false)}
-          className={`nav-link ${active ? "active" : ""}`}
-        >
-          <Icon size={17} strokeWidth={1.8} />
-          <span>{label}</span>
-          {badge !== null && <span className="nav-badge">{badge}</span>}
-        </Link>
-      );
-    });
-
-  const crumb =
-    pathname === "/"
-      ? "Dashboard"
-      : pathname
-          .split("/")
-          .filter(Boolean)
-          .map((part) => part.replaceAll("-", " "))
-          .join(" / ");
-
-  return (
-    <div className="app-shell">
-      {open && (
-        <button
-          type="button"
-          className="mobile-scrim"
-          onClick={() => setOpen(false)}
-          aria-label="Close navigation"
-        />
-      )}
-      <aside className={`sidebar ${open ? "sidebar-open" : ""}`}>
-        <div className="sidebar-top">
-          <Brand />
-          <button
-            type="button"
-            className="icon-button sidebar-close"
-            onClick={() => setOpen(false)}
-            aria-label="Close menu"
-          >
-            <X size={18} />
-          </button>
-        </div>
-
-        <div className="workspace-switch">
-          <span className="workspace-avatar">SW</span>
-          <span className="workspace-copy">
-            <strong>SpendWise Workbench</strong>
-            <small>M6 Decision Suite</small>
-          </span>
-        </div>
-
-        <div className="nav-section">
-          <span className="nav-caption">Workspace</span>
-          {renderLinks(workspaceLinks)}
-        </div>
-
-        <div className="nav-section">
-          <span className="nav-caption">Intelligence</span>
-          {renderLinks(intelligenceLinks)}
-        </div>
-
-        <div className="sidebar-bottom">
-          <div className="backend-status-card" role="status">
-            <span className={`status-dot ${backendState === "checking" ? "" : backendState}`} />
-            <div>
-              <strong>{statusLabel[backendState]}</strong>
-              <p>{API_BASE_URL}</p>
-            </div>
-          </div>
-        </div>
-      </aside>
-
-      <div className="main-shell">
-        <header className="topbar">
-          <div className="topbar-left">
-            <button
-              type="button"
-              className="icon-button menu-button"
-              onClick={() => setOpen(true)}
-              aria-label="Open navigation"
-            >
-              <Menu size={20} />
-            </button>
-            <div className="breadcrumb">
-              <span>SpendWise-AI</span>
-              <span className="breadcrumb-slash">/</span>
-              <strong>{crumb}</strong>
-            </div>
-          </div>
-          <div className="topbar-actions">
-            <span className={`prov-badge ${backendState === "online" ? "prov-live" : "prov-preliminary"}`}>
-              {statusLabel[backendState]}
-            </span>
-          </div>
-        </header>
-        {children}
-      </div>
+  return <div className="app-shell">
+    {mobileOpen && <button type="button" className="mobile-scrim" onClick={() => setMobileOpen(false)} aria-label="Close navigation" tabIndex={-1} />}
+    <aside
+      id="workspace-sidebar"
+      className={`sidebar${desktopExpanded || mobileOpen ? " sidebar-expanded" : ""}${mobileOpen ? " sidebar-mobile-open" : ""}`}
+      aria-label="Workspace navigation"
+      onPointerEnter={(event) => { if (canHover() && event.pointerType === "mouse") { interactionMode.current = "pointer"; setPointerInside(true); } }}
+      onPointerLeave={(event) => { if (event.pointerType === "mouse") closeAfterPointerExit(event); }}
+      onPointerDownCapture={() => { interactionMode.current = "pointer"; }}
+      onFocusCapture={() => { if (interactionMode.current === "keyboard" && window.matchMedia("(min-width: 761px)").matches) setKeyboardFocusWithin(true); }}
+      onBlurCapture={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setKeyboardFocusWithin(false); }}
+    >
+      <div className="sidebar-top"><Brand /><button ref={closeButtonRef} type="button" className="icon-button sidebar-close" onClick={() => setMobileOpen(false)} aria-label="Close menu"><X size={20} /></button></div>
+      <div className="workspace-switch" aria-label="SpendWise Workbench, M6 Decision Suite"><span className="workspace-avatar" aria-hidden="true">SW</span><span className="workspace-copy"><strong>SpendWise Workbench</strong><small>M6 Decision Suite</small></span></div>
+      <nav className="sidebar-navigation" aria-label="Main navigation">
+        {primaryLinks.map(({ label, href, icon: Icon, matches }) => {
+          const active = matches.some((match) => pathname === match || pathname.startsWith(`${match}/`));
+          const badge = href === "/campaigns/performance" && campaignCount !== null ? String(campaignCount) : null;
+          return <Link key={href} href={href} onClick={collapseAfterNavigation} className={`nav-link ${active ? "active" : ""}`} aria-label={label} aria-current={active ? "page" : undefined} data-tooltip={label} title={label}><Icon size={19} strokeWidth={1.8} aria-hidden="true" /><span className="nav-link-label">{label}</span>{badge !== null && <span className="nav-badge">{badge}</span>}</Link>;
+        })}
+      </nav>
+      <div className="sidebar-bottom"><div className="profile-row"><div className="profile-avatar" aria-label="SpendWise account">SW</div><div className="profile-copy"><strong>SpendWise Workbench</strong><small>{statusLabel[backendState]}</small></div><MoreHorizontal size={18} aria-hidden="true" /></div></div>
+    </aside>
+    <div className="main-shell">
+      <header className="topbar"><div className="topbar-left"><button ref={menuButtonRef} type="button" className="icon-button menu-button" onClick={() => setMobileOpen(true)} aria-label="Open navigation" aria-expanded={mobileOpen} aria-controls="workspace-sidebar"><Menu size={21} /></button><div className="breadcrumb"><span>SpendWise-AI</span><span className="breadcrumb-slash">/</span><strong>{pageNames[pathname] ?? pathname.split("/").filter(Boolean).at(-1)?.replaceAll("-", " ") ?? "Workspace"}</strong></div></div><div className="topbar-actions"><SearchBar /><span className={`prov-badge ${backendState === "online" ? "prov-live" : "prov-preliminary"}`} title={API_BASE_URL} role="status">{statusLabel[backendState]}</span><button className="icon-button notification-button" aria-label="Notifications"><Bell size={18} /><i /></button><div className="header-divider" /><div className="header-profile"><span className="profile-avatar small">SW</span><span className="header-name">SpendWise</span><ChevronDown size={14} /></div></div></header>
+      <motion.div key={pathname} className="route-motion-content" initial={reduceMotion ? false : { opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: reduceMotion ? 0 : 0.24, ease: "easeOut" }}>{children}</motion.div>
     </div>
-  );
+  </div>;
 }

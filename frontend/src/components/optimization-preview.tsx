@@ -38,6 +38,7 @@ import { ErrorState } from "@/components/ui/error-state";
 import { LoadingState } from "@/components/ui/loading-state";
 import { StatCard } from "@/components/ui/stat-card";
 import { ProvenanceTag } from "@/components/workbench/provenance-tag";
+import { MotionReveal } from "@/components/ui/motion-reveal";
 
 interface CreatorBundle {
   creator: CreatorDetail;
@@ -268,7 +269,7 @@ export function OptimizationPreview() {
       : 0;
 
   return (
-    <div className="section-stack">
+    <MotionReveal className="optimization-results-reveal"><div className="section-stack">
       {loadError && <ErrorState title="Could not load campaigns or creators" message={loadError} onRetry={() => void loadData()} />}
 
       {loading ? (
@@ -563,6 +564,6 @@ export function OptimizationPreview() {
           )}
         </>
       )}
-    </div>
+    </div></MotionReveal>
   );
 }

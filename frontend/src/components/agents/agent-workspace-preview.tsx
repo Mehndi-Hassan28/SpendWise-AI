@@ -2,6 +2,9 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import { AIOrbFallback } from "@/components/agents/ai-orb-fallback";
+import { LazyAIOrb } from "@/components/agents/ai-orb-lazy";
+import type { AgentId } from "@/components/agents/types";
 import {
   AlertTriangle,
   Bot,
@@ -61,7 +64,7 @@ const STATUS_INDEX: Record<CampaignAnalysisState["status"], number> = {
   failed: -2,
 };
 
-export function AgentWorkspacePreview() {
+export function AgentWorkspacePreview({ initialAgent = "trend-scout" }: { initialAgent?: AgentId; showAgentTabs?: boolean }) {
   const searchParams = useSearchParams();
   const initialCampaignId = searchParams.get("campaign_id") ?? "";
 
@@ -231,11 +234,16 @@ export function AgentWorkspacePreview() {
 
   return (
     <div className="section-stack">
-      <div className="banner-info">
-        <Bot size={16} />
-        <div>
+      <div className="banner-info agent-analysis-banner">
+        <Bot size={16} aria-hidden="true" />
+        <div className="agent-analysis-copy">
           <strong>Connected to live LangGraph workflow (POST /api/v1/agents/analyze).</strong>{" "}
           Executes M4.1 validation, M3.4 prediction, M3.5 risk assessment, M4.3 OR-Tools optimization, and deterministic allow-listed explanation grounding (no paid LLM key required).
+        </div>
+        <div className="agent-orb-wrap" role="img" aria-label={`${initialAgent.replaceAll("-", " ")} agent visual`}>
+          <AIOrbFallback />
+          <LazyAIOrb agentId={initialAgent} />
+          <span className="agent-shell-icon"><Bot size={17} /></span>
         </div>
       </div>
 
