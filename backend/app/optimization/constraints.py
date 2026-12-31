@@ -11,7 +11,12 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
-from app.ml.creator_model import DEFAULT_MODEL_PATH, load_creator_model, predict_creator_performance
+from app.ml.campaign_model import IMPRESSIONS_PER_VIEW_MULTIPLIER
+from app.ml.creator_model import (
+    DEFAULT_MODEL_PATH,
+    load_creator_model_cached,
+    predict_creator_performance_raw,
+)
 from app.ml.feature_engineering import Dataset, load_dataset
 from app.ml.risk_model import RISK_LEVEL_LOW_MAX, RISK_LEVEL_MEDIUM_MAX
 from app.schemas.optimization import (
@@ -165,9 +170,12 @@ def evaluate_creator_eligibility(
 
     expected_impressions: float | None = None
     if creator.avg_views is not None and creator.avg_views > 0:
-        expected_impressions = float(creator.avg_views * creator.deliverables_count)
+        expected_impressions = float(
+            creator.avg_views * creator.deliverables_count * IMPRESSIONS_PER_VIEW_MULTIPLIER
+        )
 
     predicted_rate: float | None = None
+    was_clipped = False
     expected_engagements: float | None = None
     if bundle is not None:
         target_category = constraints.required_categories[0] if constraints.required_categories else None
@@ -199,8 +207,10 @@ def evaluate_creator_eligibility(
             "campaign_target_category": target_category,
             "campaign_target_region": target_region,
         }
-        raw_pred = predict_creator_performance(features, bundle=bundle)["predicted_value"]
-        predicted_rate = min(1.0, max(0.0, float(raw_pred)))
+        raw_pred, _loaded_bundle = predict_creator_performance_raw(features, bundle=bundle)
+        raw_float = float(raw_pred)
+        predicted_rate = min(1.0, max(0.0, raw_float))
+        was_clipped = predicted_rate != raw_float
         if expected_impressions is not None:
             expected_engagements = expected_impressions * predicted_rate
 
@@ -211,6 +221,7 @@ def evaluate_creator_eligibility(
         effective_max_fee_usd=max_fee,
         effective_max_allocation_usd=max_alloc,
         predicted_engagement_rate=predicted_rate,
+        was_clipped=was_clipped,
         expected_impressions=expected_impressions,
         expected_engagements=expected_engagements,
         exclusion_reasons=reasons,
@@ -221,7 +232,7 @@ def validate_optimization_problem(
     problem: OptimizationProblemInput,
     *,
     bundle: Mapping[str, Any] | None = None,
-    model_path: str | Path = DEFAULT_MODEL_PATH,
+    model_path: str | Path | None = None,
     attach_ml_predictions: bool = False,
 ) -> OptimizationValidationReport:
     """Validate business constraints and screen candidate feasibility without running a solver."""
@@ -233,7 +244,7 @@ def validate_optimization_problem(
     loaded_bundle = bundle
     if attach_ml_predictions and loaded_bundle is None:
         try:
-            loaded_bundle = load_creator_model(model_path)
+            loaded_bundle = load_creator_model_cached(model_path)
         except Exception:
             issues.append(
                 ConstraintIssue(

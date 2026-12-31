@@ -139,8 +139,8 @@ class CampaignModelTests(unittest.TestCase):
         self.assertTrue(creator["was_clipped"])
         self.assertEqual(creator["raw_predicted_engagement_rate"], 1.25)
         self.assertEqual(creator["predicted_engagement_rate"], 1.0)
-        self.assertEqual(pred_high["expected_impressions"], 20000.0)
-        self.assertEqual(pred_high["expected_engagements"], 20000.0)
+        self.assertEqual(pred_high["expected_impressions"], 40000.0)
+        self.assertEqual(pred_high["expected_engagements"], 40000.0)
         self.assertEqual(pred_high["expected_engagement_rate"], 1.0)
         self.assertTrue(any("clipped" in w for w in pred_high["warnings"]))
 

@@ -8,8 +8,12 @@ only and must not be treated as production-grade predictions.
 from __future__ import annotations
 
 import json
+import math
+import threading
 from collections import defaultdict
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
@@ -303,14 +307,95 @@ def save_creator_model(
     return target_model_path, target_metadata_path
 
 
-def load_creator_model(model_path: str | Path = DEFAULT_MODEL_PATH) -> dict[str, Any]:
+_MODEL_CACHE_LOCK = threading.Lock()
+_MODEL_CACHE_GENERATION = 0
+_MODEL_CACHE: dict[str, tuple[tuple[int, int, int], int, dict[str, Any]]] = {}
+_ACTIVE_MODEL_PATH: ContextVar[Path | None] = ContextVar("_ACTIVE_MODEL_PATH", default=None)
+
+
+def resolve_active_model_path(model_path: str | Path | None = None) -> Path:
+    """Resolve explicit path, request-scoped context override, or DEFAULT_MODEL_PATH."""
+    if model_path is not None:
+        return Path(model_path)
+    override = _ACTIVE_MODEL_PATH.get()
+    return override if override is not None else DEFAULT_MODEL_PATH
+
+
+@contextmanager
+def use_model_path(model_path: str | Path | None) -> Iterator[None]:
+    """Scope a request-local ML model artifact override without changing nested signatures."""
+    token = _ACTIVE_MODEL_PATH.set(Path(model_path) if model_path is not None else None)
+    try:
+        yield
+    finally:
+        _ACTIVE_MODEL_PATH.reset(token)
+
+
+def _model_fingerprint(stat_result: Any) -> tuple[int, int, int]:
+    return (int(stat_result.st_mtime_ns), int(stat_result.st_size), int(stat_result.st_ino))
+
+
+def load_creator_model(model_path: str | Path | None = None) -> dict[str, Any]:
     """Load a previously saved creator performance model bundle."""
-    bundle = joblib.load(Path(model_path))
+    bundle = joblib.load(resolve_active_model_path(model_path))
     required_keys = {"model", "preprocessor_state", "feature_names", "target_name", "model_version"}
     missing = required_keys - set(bundle.keys())
     if missing:
         raise ValueError(f"Loaded model bundle is missing required keys: {sorted(missing)}")
     return bundle
+
+
+def load_creator_model_cached(model_path: str | Path | None = None) -> dict[str, Any]:
+    """Load and cache the creator model bundle keyed by path and (mtime_ns, size, ino).
+
+    Uses a generation guard so an older concurrent load cannot overwrite a newer cache entry.
+    """
+    global _MODEL_CACHE_GENERATION
+    path = resolve_active_model_path(model_path)
+    stat = path.stat()
+    fingerprint = _model_fingerprint(stat)
+    resolved = str(path.resolve())
+    with _MODEL_CACHE_LOCK:
+        cached = _MODEL_CACHE.get(resolved)
+        if cached is not None and cached[0] == fingerprint:
+            return cached[2]
+        observed_gen = cached[1] if cached is not None else -1
+    bundle = load_creator_model(path)
+    with _MODEL_CACHE_LOCK:
+        current = _MODEL_CACHE.get(resolved)
+        if current is not None:
+            if current[0] == fingerprint:
+                return current[2]
+            if fingerprint[0] < current[0][0]:
+                return current[2]
+            if current[1] > observed_gen and fingerprint[0] == current[0][0]:
+                return current[2]
+        _MODEL_CACHE_GENERATION += 1
+        _MODEL_CACHE[resolved] = (fingerprint, _MODEL_CACHE_GENERATION, bundle)
+    return bundle
+
+
+def clear_creator_model_cache() -> None:
+    """Clear the process-level creator model cache (used by tests)."""
+    global _MODEL_CACHE_GENERATION
+    with _MODEL_CACHE_LOCK:
+        _MODEL_CACHE.clear()
+        _MODEL_CACHE_GENERATION = 0
+
+
+def predict_creator_performance_raw(
+    creator_features: Mapping[str, Any],
+    *,
+    bundle: Mapping[str, Any] | None = None,
+    model_path: str | Path = DEFAULT_MODEL_PATH,
+) -> tuple[float, dict[str, Any]]:
+    """Return the unclipped raw Ridge prediction and loaded bundle metadata."""
+    loaded_bundle = load_creator_model(model_path) if bundle is None else bundle
+    preprocessor = TabularPreprocessor.from_state_dict(loaded_bundle["preprocessor_state"])
+    transformed = preprocessor.transform([creator_features])
+    X = _dicts_to_matrix(transformed, loaded_bundle["feature_names"])
+    raw_prediction = float(loaded_bundle["model"].predict(X)[0])
+    return raw_prediction, dict(loaded_bundle)
 
 
 def predict_creator_performance(
@@ -319,12 +404,11 @@ def predict_creator_performance(
     bundle: Mapping[str, Any] | None = None,
     model_path: str | Path = DEFAULT_MODEL_PATH,
 ) -> dict[str, Any]:
-    """Predict ``campaign_engagement_rate`` from a single creator feature dictionary."""
-    loaded_bundle = load_creator_model(model_path) if bundle is None else bundle
-    preprocessor = TabularPreprocessor.from_state_dict(loaded_bundle["preprocessor_state"])
-    transformed = preprocessor.transform([creator_features])
-    X = _dicts_to_matrix(transformed, loaded_bundle["feature_names"])
-    prediction = float(loaded_bundle["model"].predict(X)[0])
+    """Predict ``campaign_engagement_rate`` clipped to ``[0.0, 1.0]``."""
+    raw_prediction, loaded_bundle = predict_creator_performance_raw(
+        creator_features, bundle=bundle, model_path=model_path
+    )
+    prediction = min(1.0, max(0.0, raw_prediction)) if math.isfinite(raw_prediction) else raw_prediction
     return {
         "target": str(loaded_bundle["target_name"]),
         "predicted_value": prediction,

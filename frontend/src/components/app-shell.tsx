@@ -5,17 +5,20 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { motion, useReducedMotion } from "framer-motion";
 import { Activity, Bell, ChevronDown, LayoutDashboard, Menu, MoreHorizontal, Sparkles, Users, X } from "lucide-react";
+import { API_BASE_URL, getHealth, getReady, listCampaigns } from "@/lib/api";
 import { SearchBar } from "@/components/ui/search-bar";
+
+type BackendState = "checking" | "online" | "degraded" | "offline";
 
 const primaryLinks = [
   { label: "Overview", href: "/dashboard", icon: LayoutDashboard, matches: ["/dashboard"] },
-  { label: "Campaigns", href: "/campaigns/performance", icon: Activity, badge: "12", matches: ["/campaigns"] },
+  { label: "Campaigns", href: "/campaigns/performance", icon: Activity, matches: ["/campaigns"] },
   { label: "Creators", href: "/creators", icon: Users, matches: ["/creators"] },
   { label: "AI Studio", href: "/ai-studio", icon: Sparkles, matches: ["/ai-studio", "/ai-recommendations", "/risk-analysis", "/budget-optimization"] },
 ];
 
 function Brand() {
-  return <div className="brand"><div className="brand-mark"><span /><span /><span /></div><span>spendwise<span className="brand-ai">.ai</span></span></div>;
+  return <Link href="/" className="brand" aria-label="SpendWise-AI home"><div className="brand-mark"><span /><span /><span /></div><span>spendwise<span className="brand-ai">.ai</span></span></Link>;
 }
 
 export function AppShell({ children }: { children: React.ReactNode }) {
@@ -23,12 +26,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
   const [pointerInside, setPointerInside] = useState(false);
   const [keyboardFocusWithin, setKeyboardFocusWithin] = useState(false);
+  const [backendState, setBackendState] = useState<BackendState>("checking");
+  const [campaignCount, setCampaignCount] = useState<number | null>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const wasMobileOpen = useRef(false);
   const interactionMode = useRef<"pointer" | "keyboard">("pointer");
-  const desktopExpanded = pointerInside || keyboardFocusWithin;
   const reduceMotion = useReducedMotion();
+  const desktopExpanded = pointerInside || keyboardFocusWithin;
   const pageNames: Record<string, string> = {
     "/dashboard": "Overview",
     "/campaigns/performance": "Campaigns",
@@ -42,6 +47,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     "/ai-recommendations": "AI Recommendations",
     "/risk-analysis": "Campaign Auditor",
     "/budget-optimization": "Budget Optimization",
+  };
+  const statusLabel: Record<BackendState, string> = {
+    checking: "Checking API…",
+    online: "API Connected",
+    degraded: "API Degraded",
+    offline: "API Offline",
   };
 
   useEffect(() => {
@@ -69,6 +80,33 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     setKeyboardFocusWithin(false);
   }, [pathname]);
 
+  useEffect(() => {
+    if (pathname === "/") return;
+    let active = true;
+    async function probe() {
+      setBackendState("checking");
+      try {
+        await getHealth();
+        try {
+          await getReady();
+          if (active) setBackendState("online");
+        } catch {
+          if (active) setBackendState("degraded");
+        }
+        try {
+          const page = await listCampaigns({ limit: 1 });
+          if (active) setCampaignCount(page.total);
+        } catch {
+          if (active) setCampaignCount(null);
+        }
+      } catch {
+        if (active) setBackendState("offline");
+      }
+    }
+    void probe();
+    return () => { active = false; };
+  }, [pathname]);
+
   // The public marketing page has its own navigation and stays outside the workbench shell.
   if (pathname === "/") return <>{children}</>;
 
@@ -77,7 +115,6 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
     setPointerInside(false);
   };
-
   const collapseAfterNavigation = () => {
     setPointerInside(false);
     setKeyboardFocusWithin(false);
@@ -85,7 +122,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   };
 
   return <div className="app-shell">
-    {mobileOpen && <button className="mobile-scrim" onClick={() => setMobileOpen(false)} aria-label="Close navigation" tabIndex={-1} />}
+    {mobileOpen && <button type="button" className="mobile-scrim" onClick={() => setMobileOpen(false)} aria-label="Close navigation" tabIndex={-1} />}
     <aside
       id="workspace-sidebar"
       className={`sidebar${desktopExpanded || mobileOpen ? " sidebar-expanded" : ""}${mobileOpen ? " sidebar-mobile-open" : ""}`}
@@ -96,18 +133,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       onFocusCapture={() => { if (interactionMode.current === "keyboard" && window.matchMedia("(min-width: 761px)").matches) setKeyboardFocusWithin(true); }}
       onBlurCapture={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setKeyboardFocusWithin(false); }}
     >
-      <div className="sidebar-top"><Brand /><button ref={closeButtonRef} className="icon-button sidebar-close" onClick={() => setMobileOpen(false)} aria-label="Close menu"><X size={20} /></button></div>
-      <div className="workspace-switch" aria-label="Northstar Studio, Pro workspace"><span className="workspace-avatar" aria-hidden="true">N</span><span className="workspace-copy"><strong>Northstar Studio</strong><small>Pro workspace</small></span><ChevronDown size={15} aria-hidden="true" /></div>
+      <div className="sidebar-top"><Brand /><button ref={closeButtonRef} type="button" className="icon-button sidebar-close" onClick={() => setMobileOpen(false)} aria-label="Close menu"><X size={20} /></button></div>
+      <div className="workspace-switch" aria-label="SpendWise Workbench, M6 Decision Suite"><span className="workspace-avatar" aria-hidden="true">SW</span><span className="workspace-copy"><strong>SpendWise Workbench</strong><small>M6 Decision Suite</small></span></div>
       <nav className="sidebar-navigation" aria-label="Main navigation">
-        {primaryLinks.map(({ label, href, icon: Icon, badge, matches }) => {
-          const active = matches.some((match) => match === "/" ? pathname === "/" : pathname.startsWith(match));
-          return <Link key={label} href={href} onClick={collapseAfterNavigation} className={`nav-link ${active ? "active" : ""}`} aria-label={label} aria-current={active ? "page" : undefined} data-tooltip={label} title={label}><Icon size={19} strokeWidth={1.8} aria-hidden="true" /><span className="nav-link-label">{label}</span>{badge && <span className="nav-badge">{badge}</span>}</Link>;
+        {primaryLinks.map(({ label, href, icon: Icon, matches }) => {
+          const active = matches.some((match) => pathname === match || pathname.startsWith(`${match}/`));
+          const badge = href === "/campaigns/performance" && campaignCount !== null ? String(campaignCount) : null;
+          return <Link key={href} href={href} onClick={collapseAfterNavigation} className={`nav-link ${active ? "active" : ""}`} aria-label={label} aria-current={active ? "page" : undefined} data-tooltip={label} title={label}><Icon size={19} strokeWidth={1.8} aria-hidden="true" /><span className="nav-link-label">{label}</span>{badge !== null && <span className="nav-badge">{badge}</span>}</Link>;
         })}
       </nav>
-      <div className="sidebar-bottom"><div className="profile-row"><div className="profile-avatar" aria-label="Jordan Lee">JL</div><div className="profile-copy"><strong>Jordan Lee</strong><small>jordan@northstar.co</small></div><MoreHorizontal size={18} aria-hidden="true" /></div></div>
+      <div className="sidebar-bottom"><div className="profile-row"><div className="profile-avatar" aria-label="SpendWise account">SW</div><div className="profile-copy"><strong>SpendWise Workbench</strong><small>{statusLabel[backendState]}</small></div><MoreHorizontal size={18} aria-hidden="true" /></div></div>
     </aside>
     <div className="main-shell">
-      <header className="topbar"><div className="topbar-left"><button ref={menuButtonRef} className="icon-button menu-button" onClick={() => setMobileOpen(true)} aria-label="Open navigation" aria-expanded={mobileOpen} aria-controls="workspace-sidebar"><Menu size={21} /></button><div className="breadcrumb"><span>Workspace</span><span className="breadcrumb-slash">/</span><strong>{pageNames[pathname] ?? "Workspace"}</strong></div></div><div className="topbar-actions"><SearchBar /><button className="icon-button notification-button" aria-label="Notifications"><Bell size={18} /><i /></button><div className="header-divider" /><div className="header-profile"><span className="profile-avatar small">JL</span><span className="header-name">Jordan Lee</span><ChevronDown size={14} /></div></div></header>
+      <header className="topbar"><div className="topbar-left"><button ref={menuButtonRef} type="button" className="icon-button menu-button" onClick={() => setMobileOpen(true)} aria-label="Open navigation" aria-expanded={mobileOpen} aria-controls="workspace-sidebar"><Menu size={21} /></button><div className="breadcrumb"><span>SpendWise-AI</span><span className="breadcrumb-slash">/</span><strong>{pageNames[pathname] ?? pathname.split("/").filter(Boolean).at(-1)?.replaceAll("-", " ") ?? "Workspace"}</strong></div></div><div className="topbar-actions"><SearchBar /><span className={`prov-badge ${backendState === "online" ? "prov-live" : "prov-preliminary"}`} title={API_BASE_URL} role="status">{statusLabel[backendState]}</span><button className="icon-button notification-button" aria-label="Notifications"><Bell size={18} /><i /></button><div className="header-divider" /><div className="header-profile"><span className="profile-avatar small">SW</span><span className="header-name">SpendWise</span><ChevronDown size={14} /></div></div></header>
       <motion.div key={pathname} className="route-motion-content" initial={reduceMotion ? false : { opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: reduceMotion ? 0 : 0.24, ease: "easeOut" }}>{children}</motion.div>
     </div>
   </div>;

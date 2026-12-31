@@ -51,12 +51,13 @@ def test_settings_masks_secrets_and_safe_summary_excludes_them() -> None:
 
 
 def test_settings_reject_unsafe_or_invalid_configuration() -> None:
-    """Invalid prefixes, production debug mode, and missing auth keys must fail fast."""
+    """Invalid prefixes, production/staging debug mode, and weak auth must fail fast."""
     with pytest.raises(ValidationError):
         Settings(_env_file=None, app_env="production", app_debug=True)
 
-    with pytest.raises(ValidationError):
-        Settings(_env_file=None, api_auth_enabled=True, api_access_key="")
+    # API_ACCESS_KEY is optional when API_AUTH_ENABLED=true (deprecated dead requirement removed).
+    optional_key = Settings(_env_file=None, app_env="test", api_auth_enabled=True, api_access_key="")
+    assert optional_key.api_auth_enabled is True
 
     with pytest.raises(ValidationError):
         Settings(_env_file=None, api_v1_prefix="api/v1")
@@ -68,14 +69,14 @@ def test_settings_reject_unsafe_or_invalid_configuration() -> None:
 def test_settings_load_env_vars_cleanly(monkeypatch: pytest.MonkeyPatch) -> None:
     """Settings should pick up typed values from environment variables."""
     monkeypatch.setenv("APP_NAME", "SpendWise-Test")
-    monkeypatch.setenv("APP_ENV", "Staging")
+    monkeypatch.setenv("APP_ENV", "Development")
     monkeypatch.setenv("LOG_LEVEL", "debug")
     monkeypatch.setenv("CORS_ORIGINS", "http://localhost:3000,http://localhost:3001")
     monkeypatch.setenv("BACKEND_PORT", "9000")
 
     loaded = Settings(_env_file=None)
     assert loaded.app_name == "SpendWise-Test"
-    assert loaded.app_env == "staging"
+    assert loaded.app_env == "development"
     assert loaded.log_level == "DEBUG"
     assert loaded.cors_origins == ["http://localhost:3000", "http://localhost:3001"]
     assert loaded.backend_port == 9000
@@ -83,10 +84,20 @@ def test_settings_load_env_vars_cleanly(monkeypatch: pytest.MonkeyPatch) -> None
 
 def test_docs_disabled_in_production() -> None:
     """Interactive OpenAPI docs should be disabled when APP_ENV is production."""
-    prod_settings = Settings(_env_file=None, app_env="production", app_debug=False)
+    prod_settings = Settings(
+        _env_file=None,
+        app_env="production",
+        app_debug=False,
+        api_auth_enabled=True,
+        api_access_key="prod-access-key-value-1234567890",
+        app_secret_key="a" * 40,
+        cors_origins=["https://app.spendwise.example"],
+    )
     prod_app = create_app(prod_settings)
     with TestClient(prod_app) as client:
-        assert client.get("/api/v1/health").status_code == 200
+        resp = client.get("/api/v1/health")
+        assert resp.status_code == 200
+        assert "strict-transport-security" in resp.headers
         assert client.get("/api/v1/docs").status_code == 404
         assert client.get("/api/v1/openapi.json").status_code == 404
 

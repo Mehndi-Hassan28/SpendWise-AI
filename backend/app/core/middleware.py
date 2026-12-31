@@ -15,7 +15,10 @@ _SECURITY_HEADERS: list[tuple[bytes, bytes]] = [
     (b"x-frame-options", b"DENY"),
     (b"referrer-policy", b"strict-origin-when-cross-origin"),
     (b"cache-control", b"no-store"),
+    (b"permissions-policy", b"geolocation=(), microphone=(), camera=()"),
 ]
+_API_CSP_HEADER = (b"content-security-policy", b"default-src 'none'; frame-ancestors 'none'")
+_HSTS_HEADER = (b"strict-transport-security", b"max-age=31536000; includeSubDomains")
 
 
 def _resolve_request_id(headers: list[tuple[bytes, bytes]]) -> str:
@@ -55,6 +58,17 @@ class RequestContextMiddleware:
                 for header_name, header_value in _SECURITY_HEADERS:
                     if header_name not in existing_names:
                         raw_headers.append((header_name, header_value))
+
+                path = scope.get("path", "")
+                if not (path.endswith("/docs") or path.endswith("/redoc")):
+                    if _API_CSP_HEADER[0] not in existing_names:
+                        raw_headers.append(_API_CSP_HEADER)
+
+                app = scope.get("app")
+                settings = getattr(getattr(app, "state", None), "settings", None)
+                if settings is not None and getattr(settings, "is_production", False):
+                    if _HSTS_HEADER[0] not in existing_names:
+                        raw_headers.append(_HSTS_HEADER)
 
                 message["headers"] = raw_headers
 

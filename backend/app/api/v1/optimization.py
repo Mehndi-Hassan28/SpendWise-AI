@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter, Request, status
+from fastapi import APIRouter, Depends, Request, status
 
+from app.api.v1.auth_deps import compute_rate_limit, get_current_principal
 from app.api.v1.ml import _load_model_bundle_safely
 from app.core.errors import AppError, ServiceUnavailableError
 from app.optimization.allocation_service import allocate_campaign
@@ -20,7 +21,11 @@ from app.schemas.optimization_api import (
 )
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/optimization", tags=["optimization"])
+router = APIRouter(
+    prefix="/optimization",
+    tags=["optimization"],
+    dependencies=[Depends(get_current_principal)],
+)
 _MODEL_REQUIRED_OBJECTIVES = {"maximize_expected_engagements", "maximize_engagement_rate"}
 _SOLVER_FAILURE_STATUSES = {"SOLVER_ERROR", "UNKNOWN", "MODEL_INVALID", "RISK_ASSESSMENT_ERROR"}
 
@@ -32,9 +37,10 @@ def _warnings_as_details(plan) -> list[dict]:
 @router.post(
     "/allocate",
     response_model=BudgetOptimizationApiResponse,
+    dependencies=[Depends(compute_rate_limit("opt_allocate"))],
     summary="Optimize creator selection and campaign budget allocation",
 )
-async def optimize_allocation(
+def optimize_allocation(
     payload: BudgetOptimizationRequest,
     request: Request,
 ) -> BudgetOptimizationApiResponse:
@@ -79,9 +85,10 @@ async def optimize_allocation(
 @router.post(
     "/scenarios",
     response_model=AlternativeScenarioApiResponse,
+    dependencies=[Depends(compute_rate_limit("opt_scenarios"))],
     summary="Generate alternative creator allocation scenarios",
 )
-async def generate_scenarios(
+def generate_scenarios(
     payload: BudgetOptimizationRequest,
     request: Request,
 ) -> AlternativeScenarioApiResponse:
@@ -106,9 +113,10 @@ async def generate_scenarios(
 @router.post(
     "/compare",
     response_model=ScenarioComparisonApiResponse,
+    dependencies=[Depends(compute_rate_limit("opt_compare"))],
     summary="Compare generated allocation scenarios",
 )
-async def compare_scenarios(
+def compare_scenarios(
     payload: ScenarioComparisonRequest,
 ) -> ScenarioComparisonApiResponse:
     """Compare an M4.4 scenario set with the M4.5 service."""

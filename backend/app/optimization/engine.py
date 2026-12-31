@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Collection
+from dataclasses import dataclass
+import time
 from typing import Any
 
 from ortools.sat.python import cp_model
@@ -15,6 +17,33 @@ from app.schemas.optimization import (
     OptimizationValidationReport,
 )
 
+DEFAULT_SOLVER_TIME_LIMIT_SECONDS = 2.0
+DEFAULT_MAX_SOLVES_PER_OPTIMIZATION = 30
+
+
+@dataclass
+class SolveBudget:
+    """Shared deterministic solve-count and wall-clock limit across CP-SAT calls."""
+
+    max_solves: int
+    total_time_seconds: float
+    solves_used: int = 0
+    _started_at: float | None = None
+
+    def __post_init__(self) -> None:
+        if self._started_at is None:
+            self._started_at = time.monotonic()
+
+    def remaining_time_seconds(self) -> float:
+        assert self._started_at is not None
+        return max(0.0, self.total_time_seconds - (time.monotonic() - self._started_at))
+
+    def can_solve(self) -> bool:
+        return self.solves_used < self.max_solves and self.remaining_time_seconds() > 0.0
+
+    def consume(self) -> None:
+        self.solves_used += 1
+
 
 class CreatorAllocation(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -24,6 +53,7 @@ class CreatorAllocation(BaseModel):
     predicted_impressions: float | None = None
     predicted_engagements: float | None = None
     predicted_engagement_rate: float | None = None
+    was_clipped: bool = False
 
 
 class OptimizationResult(BaseModel):
@@ -51,8 +81,20 @@ def _solve_cp(
     problem: OptimizationProblemInput,
     objective_coefficients: list[int],
     excluded_rosters: Collection[frozenset[str]] = (),
+    *,
+    time_limit_seconds: float = DEFAULT_SOLVER_TIME_LIMIT_SECONDS,
+    solve_budget: SolveBudget | None = None,
 ) -> tuple[str, list[int] | None, float | None]:
     """Solve a single deterministic CP-SAT roster/allocation model."""
+    effective_limit = max(0.05, float(time_limit_seconds))
+    if solve_budget is not None:
+        if not solve_budget.can_solve():
+            return "SOLVE_BUDGET_EXHAUSTED", None, None
+        effective_limit = min(effective_limit, solve_budget.remaining_time_seconds())
+        if effective_limit <= 0.0:
+            return "SOLVE_BUDGET_EXHAUSTED", None, None
+        solve_budget.consume()
+
     constraints = problem.constraints
     eligible = [item for item in report.creator_evaluations if item.eligible]
     model = cp_model.CpModel()
@@ -99,6 +141,7 @@ def _solve_cp(
     solver = cp_model.CpSolver()
     solver.parameters.num_search_workers = 1
     solver.parameters.random_seed = 0
+    solver.parameters.max_time_in_seconds = effective_limit
     try:
         status = solver.solve(model)
     except Exception:
@@ -116,8 +159,18 @@ def optimize_campaign(
     bundle: dict[str, Any] | None = None,
     attach_ml_predictions: bool = True,
     excluded_rosters: Collection[frozenset[str]] = (),
+    time_limit_seconds: float = DEFAULT_SOLVER_TIME_LIMIT_SECONDS,
+    solve_budget: SolveBudget | None = None,
 ) -> OptimizationResult:
     """Validate and solve a campaign optimization problem with OR-Tools CP-SAT."""
+    active_budget = (
+        solve_budget
+        if solve_budget is not None
+        else SolveBudget(
+            max_solves=DEFAULT_MAX_SOLVES_PER_OPTIMIZATION,
+            total_time_seconds=max(DEFAULT_SOLVER_TIME_LIMIT_SECONDS, 15.0),
+        )
+    )
     try:
         report = validate_optimization_problem(
             problem, bundle=bundle, attach_ml_predictions=attach_ml_predictions
@@ -167,42 +220,71 @@ def optimize_campaign(
         q = 0
         allocations = None
         status_name = "UNKNOWN"
+        last_feasible_status = "UNKNOWN"
         solver_value = None
+        last_feasible_value = None
         converged = False
+        truncated = False
         for _ in range(30):
             coeffs = [
                 int(round((item.expected_engagements or 0) * 1000)) * 1_000_000
                 - q * int(round((item.expected_impressions or 0) * 1000))
                 for item in eligible
             ]
-            status_name, candidate_allocations, solver_value = _solve_cp(
-                report, problem, coeffs, excluded_rosters
+            status_name, candidate_allocations, candidate_value = _solve_cp(
+                report,
+                problem,
+                coeffs,
+                excluded_rosters,
+                time_limit_seconds=time_limit_seconds,
+                solve_budget=active_budget,
             )
             if candidate_allocations is None:
-                allocations = None
+                if allocations is not None:
+                    truncated = True
+                    status_name = "FEASIBLE"
+                    solver_value = last_feasible_value
+                    warnings.append(ConstraintIssue(
+                        code="RATIO_SEARCH_TRUNCATED",
+                        severity="warning",
+                        field="solver_status",
+                        message=(
+                            "Engagement-rate ratio search stopped early; "
+                            "returning the last feasible roster found."
+                        ),
+                    ))
                 break
+            allocations = candidate_allocations
+            last_feasible_status = status_name
+            solver_value = candidate_value
+            last_feasible_value = candidate_value
             chosen = [i for i, amount in enumerate(candidate_allocations) if amount > 0]
             impressions = sum(eligible[i].expected_impressions or 0 for i in chosen)
             engagements = sum(eligible[i].expected_engagements or 0 for i in chosen)
             if impressions <= 0:
-                allocations = candidate_allocations
                 break
             new_q = int(round(engagements / impressions * 1_000_000))
-            allocations = candidate_allocations
             if new_q == q:
                 converged = True
                 break
             q = new_q
         if allocations is None:
             return _failed_result(problem, warnings, status_name)
-        if not converged:
+        if not converged and not truncated:
             warnings.append(ConstraintIssue(
                 code="RATIO_ITERATION_LIMIT", severity="warning", field="solver_status",
                 message="Engagement-rate ratio search reached 30 iterations; the returned roster is feasible but ratio optimality was not confirmed.",
             ))
         return _build_result(problem, eligible, allocations, status_name, solver_value, warnings)
 
-    status_name, allocations, solver_value = _solve_cp(report, problem, coeffs, excluded_rosters)
+    status_name, allocations, solver_value = _solve_cp(
+        report,
+        problem,
+        coeffs,
+        excluded_rosters,
+        time_limit_seconds=time_limit_seconds,
+        solve_budget=active_budget,
+    )
     if allocations is None:
         return _failed_result(problem, warnings, status_name)
     return _build_result(problem, eligible, allocations, status_name, solver_value, warnings)
@@ -232,6 +314,7 @@ def _build_result(problem, eligible, allocations, status_name, solver_value, war
             predicted_impressions=item.expected_impressions,
             predicted_engagements=item.expected_engagements,
             predicted_engagement_rate=item.predicted_engagement_rate,
+            was_clipped=item.was_clipped,
         ))
     selected.sort(key=lambda item: item.creator_id)
     total = round(sum(item.allocation_usd for item in selected), 2)

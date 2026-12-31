@@ -4,5 +4,16 @@ import { AgentWorkspacePreview } from "@/components/agents/agent-workspace-previ
 import { LoadingState } from "@/components/ui/loading-state";
 
 export default function AIRecommendationsPage() {
-  return <main className="dashboard-content workbench-content"><PageHeader eyebrow="AI RECOMMENDATIONS · MOCK RESPONSES" title="AI agent workbench" description="Explore sample Trend Scout, Influencer Intel, and Campaign Auditor responses. No AI model or API is connected." /><Suspense fallback={<LoadingState label="Loading the selected sample agent" rows={3} />}><AgentWorkspacePreview /></Suspense></main>;
+  return (
+    <main className="dashboard-content">
+      <PageHeader
+        eyebrow="M5 LANGGRAPH AGENT WORKBENCH"
+        title="AI Recommendations"
+        description="Execute the end-to-end LangGraph campaign analysis workflow for grounded budget, performance, and risk explanations."
+      />
+      <Suspense fallback={<LoadingState label="Loading AI workbench" rows={4} />}>
+        <AgentWorkspacePreview />
+      </Suspense>
+    </main>
+  );
 }

@@ -11,7 +11,7 @@ This roadmap records the project phases in the existing `docs/roadmap.md`, curre
 | M1.2 — Infrastructure and service scaffolding | Complete | Docker Compose, backend, frontend, and health/readiness infrastructure are present. |
 | M1.4 — Database foundation | Complete | SQLAlchemy models, Alembic setup, and initial schema migration are present. |
 | M1.5 — Infrastructure integration | Complete, review noted | Existing README records this milestone as complete pending review. |
-| M2 — Data layer and synthetic dataset | Partial | Domain schema, migration, and synthetic fixture exist. No completed M2 report or creator/campaign CRUD API verification was found. |
+| M2 — Data layer and synthetic dataset | Partial | M2.1–M2.6 are complete: seven-table ORM schema, initial Alembic migration, M2.4 deterministic synthetic generator (`PR #8`), M2.5 idempotent PostgreSQL seed CLI (`PR #10`), and M2.6 live PostgreSQL 16 integrity/reproducibility verification (`134` default + `5` live PG16 tests passing). Remaining M2 gap: domain CRUD HTTP API for brands/creators/campaigns/snapshots. See [M2 final report](reports/phase-2/M2_FINAL_REPORT.md). |
 | M3.1–M3.7 — ML performance and risk | Complete, preliminary | Phase 3 final report documents all seven milestones and tests. The model uses a small synthetic dataset; see [Phase 3 reports](reports/phase-3/README.md). |
 | M4.1–M4.6 — Intelligent budget optimization | Complete, preliminary | Phase 4 final report documents schemas, OR-Tools engine, allocation, scenarios, comparison, APIs, and full test verification; predictions and source data remain synthetic/preliminary. See [Phase 4 reports](reports/phase-4/README.md). |
 | M5.1–M5.7 — Agent orchestration | Complete | The LangGraph workflow, M3 prediction/risk and M4 allocation connections, grounded recommendations, mock-first adapter, and unsupported-claim tests are present. See the [Phase 5 workflow design](reports/phase-5/LANGGRAPH_WORKFLOW_DESIGN.md). |
@@ -26,12 +26,13 @@ The original `docs/roadmap.md` describes this dependency sequence: M1 foundation
 
 ## Current development position
 
-Phase 5 agent orchestration is implemented and documented. M6 remains partially present as a mock/local workbench, and M7 hardening and demo readiness remain pending. This roadmap does not claim verified frontend-to-agent integration or M7 completion.
+Phase 4 has a final verification report (`PR #9`), and M2.1–M2.6 are complete and verified on PostgreSQL 16 (`PR #8`, `PR #10`, and M2.6; `134` default tests + `5` live PostgreSQL 16 integration tests passing). The remaining M2 gap is a domain CRUD HTTP API. The next major unimplemented roadmap milestone is M5 (agent orchestration). M6 is partially present as a mock/local workbench. This roadmap does not claim M2 CRUD API, M5, M6 integration, or M7 completion.
 
 ## Architecture and detailed reports
 
 - [System architecture](architecture/architecture.md)
 - [Architecture decision records](architecture/decisions.md)
+- [M2 final report](reports/phase-2/M2_FINAL_REPORT.md)
 - [Phase 3 report index](reports/phase-3/README.md)
 - [Phase 4 report index](reports/phase-4/README.md)
 - [Phase 5 workflow design](reports/phase-5/LANGGRAPH_WORKFLOW_DESIGN.md)

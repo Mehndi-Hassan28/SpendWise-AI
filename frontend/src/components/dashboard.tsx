@@ -1,129 +1,460 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { Activity, ArrowRight, ArrowUpRight, DollarSign, Plus, Sparkles, Users } from "lucide-react";
-import { CreatorCard } from "@/components/creator-card";
+import { motion, useReducedMotion } from "framer-motion";
+import {
+  Activity,
+  ArrowRight,
+  Building2,
+  DollarSign,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Users,
+} from "lucide-react";
+import {
+  getErrorMessage,
+  getEvaluationSummary,
+  listBrands,
+  listCampaigns,
+  listCreators,
+  type Brand,
+  type Campaign,
+  type CampaignStatus,
+  type Creator,
+  type ModelEvaluationSummary,
+} from "@/lib/api";
+import {
+  campaignStatusTone,
+  formatDateShort,
+  formatUsd,
+  toNumber,
+} from "@/lib/workbench-utils";
 import { ChartCard } from "@/components/ui/chart-card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
-import { AnimatedFill } from "@/components/ui/animated-fill";
-import { AnimatedChartPaths } from "@/components/ui/animated-chart-path";
-import { MotionReveal } from "@/components/ui/motion-reveal";
+import { EmptyState } from "@/components/ui/empty-state";
+import { ErrorState } from "@/components/ui/error-state";
+import { LoadingState } from "@/components/ui/loading-state";
 import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { StatusBadge } from "@/components/ui/status-badge";
-import { mockCreators, mockDashboardCampaigns, mockSpendOverviewBars } from "@/data/mock/workbench-data";
+import { ProvenanceTag } from "@/components/workbench/provenance-tag";
+import { MotionReveal } from "@/components/ui/motion-reveal";
 
-function SpendChart() {
-  const points = mockSpendOverviewBars.map((value, index) => ({
-    x: 12 + (index * 576) / (mockSpendOverviewBars.length - 1),
-    y: 136 - value * 1.22,
-  }));
-  const linePath = points.map(({ x, y }, index) => `${index === 0 ? "M" : "L"}${x},${y}`).join(" ");
-  const areaPath = `${linePath} L588,146 L12,146 Z`;
+const STATUS_ORDER: CampaignStatus[] = ["draft", "planned", "active", "completed", "cancelled"];
+const STATUS_COLORS: Record<CampaignStatus, string> = {
+  draft: "#64748b",
+  planned: "#f59e0b",
+  active: "#14b8a6",
+  completed: "#8b5cf6",
+  cancelled: "#fb7185",
+};
+
+function BudgetByStatusChart({ campaigns }: { campaigns: Campaign[] }) {
+  const reduceMotion = useReducedMotion();
+  const buckets = useMemo(() => {
+    const totals = new Map<CampaignStatus, { count: number; budget: number }>();
+    for (const st of STATUS_ORDER) totals.set(st, { count: 0, budget: 0 });
+    for (const c of campaigns) {
+      const cur = totals.get(c.status) ?? { count: 0, budget: 0 };
+      cur.count += 1;
+      cur.budget += toNumber(c.budget_usd);
+      totals.set(c.status, cur);
+    }
+    return STATUS_ORDER.map((status) => ({
+      status,
+      ...(totals.get(status) ?? { count: 0, budget: 0 }),
+    }));
+  }, [campaigns]);
+
+  const maxBudget = Math.max(...buckets.map((b) => b.budget), 1);
 
   return (
-    <ChartCard className="spend-chart-card" title="Campaign spending" description="Investment trend across your sample workspace" action={<span className="mock-pill"><i />Illustrative</span>}>
-      <div className="chart-summary">
-        <strong>$48,290</strong>
-        <span><ArrowUpRight size={14} />12.8%</span>
-        <small>compared with the previous period</small>
-      </div>
-      <div className="spend-chart" role="img" aria-label="Illustrative campaign spending trend from June 1 to June 30, with a total of 48,290 dollars">
-        <div className="chart-y-labels"><span>$60k</span><span>$40k</span><span>$20k</span><span>$0</span></div>
-        <svg className="spend-chart-svg" viewBox="0 0 600 150" preserveAspectRatio="none" aria-hidden="true">
-          <AnimatedChartPaths linePath={linePath} areaPath={areaPath} lastPoint={points[points.length - 1]} />
+    <ChartCard
+      title="Budget by campaign status"
+      description="Live total USD budgets grouped across lifecycle states"
+    >
+      {campaigns.length === 0 ? (
+        <EmptyState
+          title="No campaigns to chart yet"
+          description="Create a campaign or seed PostgreSQL synthetic data to visualize budget allocation."
+        />
+      ) : (
+        <svg viewBox="0 0 560 195" className="svg-chart" role="img" aria-label="Budget by campaign status bar chart">
+          {[0.25, 0.5, 0.75, 1].map((t) => {
+            const y = 152 - t * 124;
+            return (
+              <line
+                key={t}
+                x1="12"
+                y1={y}
+                x2="548"
+                y2={y}
+                stroke="rgba(148,163,184,0.12)"
+                strokeDasharray="4 4"
+              />
+            );
+          })}
+          {buckets.map((b, i) => {
+            const x = 32 + i * 102;
+            const barHeight = Math.max(b.budget > 0 ? 6 : 2, (b.budget / maxBudget) * 120);
+            const y = 152 - barHeight;
+            return (
+              <g key={b.status}>
+                <motion.rect
+                  initial={reduceMotion ? false : { scaleY: 0, opacity: 0.25 }}
+                  whileInView={{ scaleY: 1, opacity: b.budget > 0 ? 0.9 : 0.25 }}
+                  viewport={{ once: true, amount: 0.5 }}
+                  transition={{ duration: reduceMotion ? 0 : 0.52, delay: reduceMotion ? 0 : i * 0.07, ease: [0.22, 1, 0.36, 1] }}
+                  style={{ transformBox: "fill-box", transformOrigin: "center bottom" }}
+                  x={x}
+                  y={y}
+                  width="64"
+                  height={barHeight}
+                  rx="6"
+                  fill={STATUS_COLORS[b.status]}
+                />
+                <text x={x + 32} y={y - 6} textAnchor="middle" className="bar-value">
+                  {b.budget > 0 ? formatUsd(b.budget) : "$0"}
+                </text>
+                <text x={x + 32} y="170" textAnchor="middle" className="bar-label" style={{ textTransform: "capitalize" }}>
+                  {b.status}
+                </text>
+                <text x={x + 32} y="185" textAnchor="middle" className="bar-label">
+                  {b.count} camp.
+                </text>
+              </g>
+            );
+          })}
         </svg>
-      </div>
-      <div className="chart-x-labels"><span>Jun 01</span><span>Jun 08</span><span>Jun 15</span><span>Jun 22</span><span>Jun 30</span></div>
-      <div className="chart-legend"><span><i className="legend-dot" />Current period</span><span><i className="legend-dot previous" />Sample trend</span></div>
+      )}
     </ChartCard>
   );
 }
 
-function CampaignsCard() {
-  const columns: DataTableColumn<(typeof mockDashboardCampaigns)[number]>[] = [
-    { key: "campaign", header: "Campaign", cell: (item) => <div className="campaign-cell"><span className={`campaign-logo ${item.color}`}>{item.initials}</span><span className="campaign-name"><strong>{item.name}</strong><small>{item.brand}</small></span></div> },
-    { key: "creators", header: "Creators", cell: (item) => <span className="table-muted">{item.creators} partners</span> },
-    { key: "spend", header: "Spend", cell: (item) => <><strong>{item.spent}</strong><div className="progress-track" aria-label={`${item.progress}% of sample budget used`}><AnimatedFill percent={item.progress} delay={mockDashboardCampaigns.indexOf(item) * 0.08} /></div></> },
-    { key: "status", header: "Status", cell: (item) => <StatusBadge status={item.status} /> },
+export function Dashboard() {
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [brands, setBrands] = useState<Brand[]>([]);
+  const [campaigns, setCampaigns] = useState<Campaign[]>([]);
+  const [creators, setCreators] = useState<Creator[]>([]);
+  const [campaignTotal, setCampaignTotal] = useState(0);
+  const [brandTotal, setBrandTotal] = useState(0);
+  const [creatorTotal, setCreatorTotal] = useState(0);
+  const [evalSummary, setEvalSummary] = useState<ModelEvaluationSummary | null>(null);
+  const [evalError, setEvalError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    setEvalError(null);
+    try {
+      const [brandsRes, campaignsRes, creatorsRes] = await Promise.all([
+        listBrands({ limit: 100 }),
+        listCampaigns({ limit: 100, sort_by: "start_date", sort_order: "desc" }),
+        listCreators({ limit: 100, sort_by: "display_name", sort_order: "asc" }),
+      ]);
+      setBrands(brandsRes.items);
+      setBrandTotal(brandsRes.total);
+      setCampaigns(campaignsRes.items);
+      setCampaignTotal(campaignsRes.total);
+      setCreators(creatorsRes.items);
+      setCreatorTotal(creatorsRes.total);
+
+      try {
+        const evalRes = await getEvaluationSummary();
+        setEvalSummary(evalRes);
+      } catch (err) {
+        setEvalSummary(null);
+        setEvalError(getErrorMessage(err));
+      }
+    } catch (err) {
+      setError(getErrorMessage(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const brandNameById = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const b of brands) map.set(b.id, b.name);
+    return map;
+  }, [brands]);
+
+  const totalBudget = useMemo(
+    () => campaigns.reduce((sum, c) => sum + toNumber(c.budget_usd), 0),
+    [campaigns],
+  );
+  const activeCampaigns = useMemo(
+    () => campaigns.filter((c) => c.status === "active").length,
+    [campaigns],
+  );
+  const activeCreators = useMemo(
+    () => creators.filter((c) => c.is_active).length,
+    [creators],
+  );
+  const syntheticCampaigns = useMemo(
+    () => campaigns.filter((c) => c.is_synthetic).length,
+    [campaigns],
+  );
+
+  const columns: DataTableColumn<Campaign>[] = [
+    {
+      key: "name",
+      header: "Campaign",
+      cell: (item) => (
+        <div className="campaign-cell">
+          <span className="campaign-logo">{item.name.slice(0, 2).toUpperCase()}</span>
+          <div>
+            <strong>{item.name}</strong>
+            <div className="table-muted">{brandNameById.get(item.brand_id) ?? item.external_key}</div>
+          </div>
+        </div>
+      ),
+    },
+    {
+      key: "dates",
+      header: "Window",
+      cell: (item) => (
+        <span className="table-muted">
+          {formatDateShort(item.start_date)} – {formatDateShort(item.end_date)}
+        </span>
+      ),
+    },
+    {
+      key: "budget",
+      header: "Budget",
+      cell: (item) => <strong>{formatUsd(item.budget_usd)}</strong>,
+    },
+    {
+      key: "provenance",
+      header: "Source",
+      cell: (item) => <ProvenanceTag isSynthetic={item.is_synthetic} dataSource={item.data_source} />,
+    },
+    {
+      key: "status",
+      header: "Status",
+      cell: (item) => <StatusBadge status={campaignStatusTone(item.status)} label={item.status} />,
+    },
+    {
+      key: "actions",
+      header: "",
+      cell: (item) => (
+        <Link className="text-link" href={`/campaigns/performance?campaign_id=${item.id}`}>
+          Manage <ArrowRight size={13} />
+        </Link>
+      ),
+    },
   ];
 
   return (
-    <section className="campaign-card">
-      <div className="card-heading">
-        <div><span className="section-kicker">PORTFOLIO</span><h2>Active campaigns</h2><p>At a glance · sample workspace data</p></div>
-        <Link className="text-link" href="/campaigns/performance">View all <ArrowRight size={15} /></Link>
-      </div>
-      <DataTable columns={columns} rows={mockDashboardCampaigns} getRowKey={(item) => item.name} emptyTitle="No campaigns yet" emptyDescription="Campaigns you create will appear here." />
-    </section>
-  );
-}
-
-function InsightCard() {
-  return (
-    <section className="insight-card">
-      <div className="insight-header"><div className="insight-icon"><Sparkles size={17} /></div><span>INVESTMENT INSIGHT</span><span className="insight-new">SAMPLE</span></div>
-      <div className="insight-copy">
-        <span className="insight-overline">A pattern to explore</span>
-        <h2>Your creator mix is working harder.</h2>
-        <p>Sample metrics show micro creators driving <strong>2.4× higher engagement</strong> this month. This is an illustrative example, not a verified finding.</p>
-      </div>
-      <Link className="insight-action" href="/ai-recommendations">Explore recommendations <ArrowRight size={15} /></Link>
-      <span className="insight-orbit insight-orbit-one" aria-hidden="true" />
-      <span className="insight-orbit insight-orbit-two" aria-hidden="true" />
-    </section>
-  );
-}
-
-function RecentActivity() {
-  return (
-    <section className="activity-card">
-      <div className="card-heading"><div><span className="section-kicker">WORKSPACE LOG</span><h2>Recent activity</h2><p>Illustrative workspace updates</p></div><span className="mock-pill"><i />Sample activity</span></div>
-      <ul>
-        <li><span className="activity-mark"><Activity size={15} /></span><div><strong>Summer essentials</strong><small>Sample campaign moved to active · 2 hours ago</small></div><span className="activity-kind">Campaign</span></li>
-        <li><span className="activity-mark activity-mark-sage"><Users size={15} /></span><div><strong>Creator shortlist updated</strong><small>3 sample creators added · Yesterday</small></div><span className="activity-kind">Creators</span></li>
-        <li><span className="activity-mark activity-mark-lime"><DollarSign size={15} /></span><div><strong>Budget review ready</strong><small>Sample spending plan available · Yesterday</small></div><span className="activity-kind">Planning</span></li>
-      </ul>
-    </section>
-  );
-}
-
-export function Dashboard() {
-  return (
-    <main className="dashboard-content dashboard-home">
-      <MotionReveal className="dashboard-hero-reveal">
+    <main className="dashboard-content">
+      <MotionReveal className="dashboard-header-reveal">
         <PageHeader
-          className="dashboard-hero"
-          eyebrow="YOUR CREATOR INVESTMENT DESK · SAMPLE WORKSPACE"
-          title={<>Good morning, Jordan<span className="hero-period">.</span></>}
-          description="A considered view of your creator partnerships, campaign spend, and what to explore next."
-          action={<Link className="primary-button hero-button" href="/campaigns/new"><Plus size={17} />New campaign</Link>}
+          eyebrow={syntheticCampaigns > 0 ? "LIVE API · INCLUDES SYNTHETIC RECORDS" : "LIVE API WORKSPACE"}
+          title="Campaign Workbench Overview"
+          description="Real-time view of brands, campaigns, creators, ML model status, and optimization readiness from the SpendWise-AI FastAPI backend."
+          action={
+          <>
+            <button type="button" className="secondary-button" onClick={() => void load()} disabled={loading}>
+              <RefreshCw size={14} /> Refresh
+            </button>
+            <Link className="primary-button" href="/campaigns/new">
+              <Plus size={15} /> New Campaign
+            </Link>
+          </>
+          }
         />
       </MotionReveal>
 
-      <section className="stats-grid" aria-label="Workspace overview">
-        <MotionReveal className="stat-reveal" delay={0.03} liftOnHover><StatCard title="Total invested" value="$48,290" countTo={48290} countPrefix="$" change="12.8%" note="vs. last month · sample" icon={DollarSign} tone="indigo" /></MotionReveal>
-        <MotionReveal className="stat-reveal" delay={0.08} liftOnHover><StatCard title="Active campaigns" value="12" countTo={12} change="2" note="new this month · sample" icon={Activity} tone="blue" /></MotionReveal>
-        <MotionReveal className="stat-reveal" delay={0.13} liftOnHover><StatCard title="Creator partners" value="86" countTo={86} change="18.4%" note="vs. last month · sample" icon={Users} tone="purple" /></MotionReveal>
-        <MotionReveal className="stat-reveal" delay={0.18} liftOnHover><StatCard title="Avg. engagement" value="6.84%" countTo={6.84} countSuffix="%" countDecimals={2} change="0.6%" note="vs. last month · sample" icon={Sparkles} tone="mint" /></MotionReveal>
-      </section>
+      {error && (
+        <div style={{ marginBottom: 16 }}>
+          <ErrorState title="Could not load workspace data" message={error} onRetry={() => void load()} />
+        </div>
+      )}
 
-      <section className="overview-grid">
-        <MotionReveal className="chart-reveal" delay={0.08} liftOnHover><SpendChart /></MotionReveal>
-        <MotionReveal className="insight-reveal" delay={0.14}><InsightCard /></MotionReveal>
-      </section>
+      {loading ? (
+        <LoadingState label="Loading live dashboard data" rows={4} />
+      ) : (
+        <>
+          <div className="stats-grid">
+            <MotionReveal className="stat-reveal" delay={0.03} liftOnHover><StatCard
+              title="Total campaign budget"
+              value={formatUsd(totalBudget)}
+              countTo={totalBudget}
+              countPrefix="$"
+              countDecimals={2}
+              change={`${campaignTotal} total`}
+              note={campaignTotal > campaigns.length ? `showing first ${campaigns.length}` : "USD across workspace"}
+              icon={DollarSign}
+              tone="mint"
+            /></MotionReveal>
+            <MotionReveal className="stat-reveal" delay={0.08} liftOnHover><StatCard
+              title="Active campaigns"
+              value={String(activeCampaigns)}
+              countTo={activeCampaigns}
+              change={`${syntheticCampaigns} synthetic`}
+              note="live PostgreSQL records"
+              icon={Activity}
+              tone="blue"
+            /></MotionReveal>
+            <MotionReveal className="stat-reveal" delay={0.13} liftOnHover><StatCard
+              title="Creators catalog"
+              value={String(creatorTotal)}
+              countTo={creatorTotal}
+              change={`${activeCreators} active`}
+              note="in loaded page"
+              icon={Users}
+              tone="purple"
+            /></MotionReveal>
+            <MotionReveal className="stat-reveal" delay={0.18} liftOnHover><StatCard
+              title="Brands"
+              value={String(brandTotal)}
+              countTo={brandTotal}
+              change={evalSummary ? `Model ${evalSummary.creator_model.model_version ?? "ready"}` : "Model offline"}
+              note={evalSummary?.is_synthetic ? "synthetic baseline model" : "domain records"}
+              icon={Building2}
+              tone="indigo"
+            /></MotionReveal>
+          </div>
 
-      <section className="lower-grid">
-        <MotionReveal className="campaign-reveal" delay={0.05} liftOnHover><CampaignsCard /></MotionReveal>
-        <MotionReveal className="creator-reveal" delay={0.1} liftOnHover>
-          <section className="creator-card">
-            <div className="card-heading"><div><span className="section-kicker">PARTNER SIGNALS</span><h2>Creator performance</h2><p>Sample engagement metrics</p></div><Link className="text-link" href="/creators">Discover <ArrowRight size={15} /></Link></div>
-            <div className="creator-list">{mockCreators.slice(0, 3).map((creator) => <CreatorCard key={creator.handle} creator={creator} />)}</div>
-            <p className="creator-data-note">Illustrative creator profiles and engagement values · mock data</p>
-          </section>
-        </MotionReveal>
-      </section>
+          <div className="overview-grid">
+            <MotionReveal className="chart-reveal" delay={0.07} liftOnHover><BudgetByStatusChart campaigns={campaigns} /></MotionReveal>
+            <MotionReveal className="insight-reveal" delay={0.12}><section className="insight-card">
+              <div className="insight-header">
+                <div className="insight-icon">
+                  <Sparkles size={15} />
+                </div>
+                <span>ML &amp; AGENT READINESS</span>
+                {evalSummary && (
+                  <ProvenanceTag
+                    isSynthetic={evalSummary.is_synthetic}
+                    isPreliminary={evalSummary.is_preliminary}
+                  />
+                )}
+              </div>
+              {evalSummary ? (
+                <>
+                  <h3>{evalSummary.creator_model.algorithm ?? "Creator Performance Model"}</h3>
+                  <p>
+                    {evalSummary.is_production_ready
+                      ? "Model is marked production-ready."
+                      : "Preliminary model trained on synthetic baseline data. Predictions and risk scores are decision-support estimates, not guaranteed outcomes."}
+                  </p>
+                  <div className="insight-metrics">
+                    <div>
+                      <span>Holdout MAE</span>
+                      <strong>
+                        {evalSummary.creator_model.holdout?.test_metrics?.mae != null
+                          ? `${(evalSummary.creator_model.holdout.test_metrics.mae * 100).toFixed(2)} pts`
+                          : "—"}
+                      </strong>
+                    </div>
+                    <div>
+                      <span>Holdout R²</span>
+                      <strong>
+                        {evalSummary.creator_model.holdout?.test_metrics?.r2 != null
+                          ? evalSummary.creator_model.holdout.test_metrics.r2.toFixed(3)
+                          : "—"}
+                      </strong>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <h3>ML evaluation unavailable</h3>
+                  <p>{evalError ?? "Generate the creator model artifact to enable predictions, risk assessments, and optimization."}</p>
+                </>
+              )}
+              <div style={{ display: "flex", gap: 14, flexWrap: "wrap", marginTop: "auto" }}>
+                <Link className="text-link" href="/risk-analysis">
+                  <ShieldCheck size={14} /> Risk &amp; ML
+                </Link>
+                <Link className="text-link" href="/budget-optimization">
+                  Optimize Budget <ArrowRight size={13} />
+                </Link>
+                <Link className="text-link" href="/ai-recommendations">
+                  AI Workbench <ArrowRight size={13} />
+                </Link>
+              </div>
+            </section></MotionReveal>
+          </div>
 
-      <MotionReveal className="activity-reveal" delay={0.08} liftOnHover><RecentActivity /></MotionReveal>
-      <footer className="dashboard-footer"><span>© 2025 SpendWise-AI</span><span>All figures shown are illustrative sample data</span></footer>
+          <div className="lower-grid">
+            <MotionReveal className="campaign-reveal" delay={0.04} liftOnHover><section className="campaign-card">
+              <div className="card-heading">
+                <div>
+                  <h2>Recent campaigns</h2>
+                  <p>Loaded directly from GET /api/v1/campaigns</p>
+                </div>
+                <Link className="text-link" href="/campaigns/performance">
+                  Manage all <ArrowRight size={13} />
+                </Link>
+              </div>
+              <DataTable
+                columns={columns}
+                rows={campaigns.slice(0, 6)}
+                getRowKey={(item) => item.id}
+                emptyTitle="No campaigns yet"
+                emptyDescription="Create a brand and your first campaign to get started."
+              />
+            </section></MotionReveal>
+
+            <MotionReveal className="creator-reveal" delay={0.1} liftOnHover><section className="creator-card">
+              <div className="card-heading">
+                <div>
+                  <h2>Creators</h2>
+                  <p>Loaded from GET /api/v1/creators</p>
+                </div>
+                <Link className="text-link" href="/creators">
+                  Explore <ArrowRight size={13} />
+                </Link>
+              </div>
+              {creators.length === 0 ? (
+                <EmptyState
+                  title="No creators found"
+                  description="Add creators in Creator Discovery or seed synthetic data."
+                />
+              ) : (
+                <div className="creator-list-panel" style={{ marginTop: 12 }}>
+                  {creators.slice(0, 6).map((creator) => (
+                    <div className="creator-row" key={creator.id}>
+                      <div className="creator-photo">
+                        {creator.display_name.slice(0, 2).toUpperCase()}
+                      </div>
+                      <div className="creator-info">
+                        <strong>{creator.display_name}</strong>
+                        <span>
+                          {creator.primary_category} · {creator.country_code} · {creator.primary_language}
+                        </span>
+                      </div>
+                      <div className="creator-metric">
+                        <strong>
+                          {creator.brand_safety_score
+                            ? `${Math.round(toNumber(creator.brand_safety_score) * 100)}%`
+                            : "—"}
+                        </strong>
+                        <small>{creator.is_active ? "active" : "inactive"}</small>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section></MotionReveal>
+          </div>
+        </>
+      )}
+
+      <footer className="dashboard-footer">
+        <span>SpendWise-AI · M6 Frontend Workbench</span>
+        <span>All figures loaded live from backend APIs; synthetic &amp; preliminary outputs are explicitly labeled.</span>
+      </footer>
     </main>
   );
 }
