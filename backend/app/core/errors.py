@@ -192,13 +192,17 @@ def register_exception_handlers(app: FastAPI) -> None:
             exc.status_code,
             getattr(request.state, "request_id", None),
         )
-        return _build_error_response(
+        response = _build_error_response(
             request,
             status_code=exc.status_code,
             code=exc.code,
             message=exc.message,
             details=exc.details,
         )
+        retry_after = getattr(exc, "retry_after_seconds", None)
+        if retry_after is not None:
+            response.headers["Retry-After"] = str(retry_after)
+        return response
 
     @app.exception_handler(RequestValidationError)
     async def handle_validation_error(

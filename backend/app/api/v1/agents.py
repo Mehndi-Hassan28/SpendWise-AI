@@ -4,8 +4,9 @@ from __future__ import annotations
 
 import logging
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
+from app.api.v1.auth_deps import compute_rate_limit, get_current_principal
 from app.agents.workflow import (
     CampaignAnalysisRequest,
     CampaignAnalysisState,
@@ -14,12 +15,17 @@ from app.agents.workflow import (
 from app.core.errors import BadRequestError, ServiceUnavailableError
 
 logger = logging.getLogger(__name__)
-router = APIRouter(prefix="/agents", tags=["agents"])
+router = APIRouter(
+    prefix="/agents",
+    tags=["agents"],
+    dependencies=[Depends(get_current_principal)],
+)
 
 
 @router.post(
     "/analyze",
     response_model=CampaignAnalysisState,
+    dependencies=[Depends(compute_rate_limit("agent_analyze"))],
     summary="Run the M5 LangGraph campaign analysis workflow",
     description=(
         "Executes validation, M3.4 campaign prediction, M3.5 risk assessment, "

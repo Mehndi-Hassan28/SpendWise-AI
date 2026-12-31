@@ -18,6 +18,7 @@ _POSTGRES_SCHEMES = frozenset({"postgresql+psycopg", "postgresql"})
 _SQLITE_SCHEMES = frozenset({"sqlite", "sqlite+pysqlite"})
 _ALLOWED_DB_SCHEMES = _POSTGRES_SCHEMES | _SQLITE_SCHEMES
 _DEFAULT_DATASET_AS_OF = datetime(2026, 12, 30, 0, 0, 0, tzinfo=timezone.utc)
+_WEAK_SECRET_FRAGMENTS = ("replace-with-", "placeholder", "changeme", "secret-key")
 
 
 def normalize_database_url(raw_url: str) -> str:
@@ -75,6 +76,10 @@ class Settings(BaseSettings):
     app_secret_key: SecretStr = Field(default_factory=lambda: SecretStr(""))
     api_auth_enabled: bool = False
     api_access_key: SecretStr = Field(default_factory=lambda: SecretStr(""))
+    jwt_access_token_expire_minutes: int = Field(default=30, ge=5, le=1440)
+    jwt_refresh_token_expire_days: int = Field(default=7, ge=1, le=30)
+    auth_rate_limit_per_minute: int = Field(default=20, ge=1, le=1000)
+    compute_rate_limit_per_minute: int = Field(default=30, ge=1, le=1000)
 
     # Database (masked via SecretStr because URL embeds credentials)
     database_url: SecretStr = Field(default_factory=lambda: SecretStr(""))
@@ -185,8 +190,18 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_security_constraints(self) -> "Settings":
-        if self.app_env == "production" and self.app_debug:
-            raise ValueError("APP_DEBUG must be false when APP_ENV is 'production'.")
+        if self.app_env == "production":
+            if self.app_debug:
+                raise ValueError("APP_DEBUG must be false when APP_ENV is 'production'.")
+            if not self.api_auth_enabled:
+                raise ValueError("API_AUTH_ENABLED must be true when APP_ENV is 'production'.")
+            secret = self.app_secret_key.get_secret_value().strip()
+            if len(secret) < 32 or any(frag in secret.lower() for frag in _WEAK_SECRET_FRAGMENTS):
+                raise ValueError(
+                    "APP_SECRET_KEY must be at least 32 characters and non-placeholder in production."
+                )
+            if "*" in self.cors_origins:
+                raise ValueError("Wildcard CORS_ORIGINS '*' is not allowed in production.")
         if self.api_auth_enabled and not self.api_access_key.get_secret_value().strip():
             raise ValueError("API_ACCESS_KEY must be set when API_AUTH_ENABLED is true.")
 

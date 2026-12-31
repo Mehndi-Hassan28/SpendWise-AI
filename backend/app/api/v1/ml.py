@@ -6,8 +6,9 @@ import logging
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Depends, Request
 
+from app.api.v1.auth_deps import compute_rate_limit, get_current_principal
 from app.core.errors import BadRequestError, ServiceUnavailableError
 from app.ml.campaign_model import predict_campaign_performance
 from app.ml.creator_model import (
@@ -28,7 +29,11 @@ from app.schemas.ml import (
 
 logger = logging.getLogger(__name__)
 
-router = APIRouter(prefix="/ml", tags=["ml"])
+router = APIRouter(
+    prefix="/ml",
+    tags=["ml"],
+    dependencies=[Depends(get_current_principal)],
+)
 
 
 def _resolve_model_path(request: Request) -> Path:
@@ -134,6 +139,7 @@ def _sanitize_evaluation_report(report: dict[str, Any]) -> dict[str, Any]:
 @router.post(
     "/predict/creator",
     response_model=CreatorPredictionResponse,
+    dependencies=[Depends(compute_rate_limit("ml_predict_creator"))],
     summary="Predict creator campaign engagement rate (preliminary)",
     description=(
         "Uses the saved M3.3 Ridge regression model on pre-campaign creator features. "
@@ -165,6 +171,7 @@ async def predict_creator(
 @router.post(
     "/predict/campaign",
     response_model=CampaignPredictionResponse,
+    dependencies=[Depends(compute_rate_limit("ml_predict_campaign"))],
     summary="Predict campaign engagement and impressions (preliminary)",
     description=(
         "Combines M3.3 creator predictions with pre-campaign metadata via M3.4. "
@@ -190,6 +197,7 @@ async def predict_campaign(
 @router.post(
     "/assess/risk",
     response_model=CampaignRiskResponse,
+    dependencies=[Depends(compute_rate_limit("ml_assess_risk"))],
     summary="Assess campaign risk (preliminary heuristic)",
     description=(
         "Runs M3.4 campaign prediction followed by M3.5 heuristic risk assessment. "

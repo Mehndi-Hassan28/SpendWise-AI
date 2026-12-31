@@ -11,6 +11,11 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.api.v1.auth_deps import (
+    AuthenticatedPrincipal,
+    assert_brand_access,
+    get_current_principal,
+)
 from app.api.v1.dependencies import (
     escape_like,
     get_pagination,
@@ -65,6 +70,7 @@ def list_campaigns(
     sort_order: SortOrder = Query(default="desc"),
     pagination: PaginationParams = Depends(get_pagination),
     db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
 ) -> PageResponse[CampaignResponse]:
     """List campaigns with filtering, deterministic sorting, and offset pagination."""
     category_val = require_non_blank("target_category", target_category)
@@ -84,7 +90,10 @@ def list_campaigns(
 
     filters = []
     if brand_id is not None:
+        assert_brand_access(principal, brand_id)
         filters.append(Campaign.brand_id == brand_id)
+    elif principal.auth_enforced and principal.role == "brand":
+        filters.append(Campaign.brand_id == principal.brand_id)
     if status_filter is not None:
         filters.append(Campaign.status == status_filter)
     if objective is not None:
@@ -146,11 +155,13 @@ def list_campaigns(
 def get_campaign(
     campaign_id: UUID,
     db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
 ) -> CampaignResponse:
     """Return a single campaign or 404 if it does not exist."""
     campaign = db.get(Campaign, campaign_id)
     if campaign is None:
         raise NotFoundError("Campaign not found.")
+    assert_brand_access(principal, campaign.brand_id)
     return CampaignResponse.model_validate(campaign)
 
 
@@ -163,13 +174,20 @@ def get_campaign(
 def create_campaign(
     payload: CampaignCreate,
     db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
 ) -> CampaignResponse:
     """Create a manual (non-synthetic) campaign linked to an existing brand."""
-    if db.scalar(select(Brand.id).where(Brand.id == payload.brand_id)) is None:
+    assert_brand_access(principal, payload.brand_id)
+    effective_brand_id = (
+        principal.brand_id
+        if principal.auth_enforced and principal.role == "brand" and principal.brand_id is not None
+        else payload.brand_id
+    )
+    if db.scalar(select(Brand.id).where(Brand.id == effective_brand_id)) is None:
         raise NotFoundError("Brand not found.")
 
     campaign = Campaign(
-        brand_id=payload.brand_id,
+        brand_id=effective_brand_id,
         external_key=payload.external_key,
         name=payload.name,
         objective=payload.objective,
@@ -212,11 +230,13 @@ def update_campaign(
     campaign_id: UUID,
     payload: CampaignUpdate,
     db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
 ) -> CampaignResponse:
     """Partially update mutable campaign fields (brand_id and external_key are immutable)."""
     campaign = db.get(Campaign, campaign_id)
     if campaign is None:
         raise NotFoundError("Campaign not found.")
+    assert_brand_access(principal, campaign.brand_id)
 
     effective_start = (
         payload.start_date if "start_date" in payload.model_fields_set else campaign.start_date
@@ -259,17 +279,21 @@ def update_campaign(
 def delete_campaign(
     campaign_id: UUID,
     db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
 ) -> Response:
     """Lock the campaign row, verify status/no participations, then Core-delete atomically."""
     try:
         row = db.execute(
-            select(Campaign.id, Campaign.status)
+            select(Campaign.id, Campaign.status, Campaign.brand_id)
             .where(Campaign.id == campaign_id)
             .with_for_update()
         ).one_or_none()
         if row is None:
             db.rollback()
             raise NotFoundError("Campaign not found.")
+        if principal.auth_enforced and principal.role == "brand" and principal.brand_id != row.brand_id:
+            db.rollback()
+            assert_brand_access(principal, row.brand_id)
         if row.status not in _DELETABLE_STATUSES:
             db.rollback()
             raise ConflictError("Only draft or planned campaigns can be deleted.")

@@ -1,7 +1,6 @@
 # ==============================================================================
-# SpendWise-AI Local Infrastructure (M1.5)
-# Topology: db (postgres:16-alpine) <- migrate (one-shot) <- backend (FastAPI)
-# Tuned for constrained local development hosts (~3.7 GiB total RAM).
+# SpendWise-AI Local & Demo Infrastructure (M1.5 + M7 Full Stack)
+# Topology: db (postgres:16-alpine) <- migrate <- backend (FastAPI+ML) <- frontend (Next.js)
 # ==============================================================================
 
 x-backend-common: &backend-common
@@ -22,8 +21,12 @@ x-backend-common: &backend-common
     APP_SECRET_KEY: ${APP_SECRET_KEY:?Set APP_SECRET_KEY in .env}
     API_AUTH_ENABLED: ${API_AUTH_ENABLED:-false}
     API_ACCESS_KEY: ${API_ACCESS_KEY:-}
+    JWT_ACCESS_TOKEN_EXPIRE_MINUTES: ${JWT_ACCESS_TOKEN_EXPIRE_MINUTES:-30}
+    JWT_REFRESH_TOKEN_EXPIRE_DAYS: ${JWT_REFRESH_TOKEN_EXPIRE_DAYS:-7}
+    AUTH_RATE_LIMIT_PER_MINUTE: ${AUTH_RATE_LIMIT_PER_MINUTE:-20}
+    COMPUTE_RATE_LIMIT_PER_MINUTE: ${COMPUTE_RATE_LIMIT_PER_MINUTE:-30}
     DATABASE_URL: ${DATABASE_URL:?Set DATABASE_URL in .env}
-  mem_limit: 256m
+  mem_limit: 512m
   cpus: 1.0
   security_opt:
     - no-new-privileges:true
@@ -82,6 +85,36 @@ services:
     networks:
       - spendwise_internal
       - spendwise_edge
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:${BACKEND_PORT:-8000}${API_V1_PREFIX:-/api/v1}/health', timeout=3)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  frontend:
+    image: spendwise-ai-frontend:local
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000/api/v1}
+    restart: unless-stopped
+    environment:
+      PORT: "3000"
+      HOSTNAME: "0.0.0.0"
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000/api/v1}
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
+    networks:
+      - spendwise_edge
+    mem_limit: 256m
+    cpus: 1.0
+    security_opt:
+      - no-new-privileges:true
 
 volumes:
   postgres_data:

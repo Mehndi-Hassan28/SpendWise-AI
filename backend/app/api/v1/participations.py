@@ -11,6 +11,11 @@ from sqlalchemy import delete, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.api.v1.auth_deps import (
+    AuthenticatedPrincipal,
+    assert_brand_access,
+    get_current_principal,
+)
 from app.api.v1.dependencies import get_pagination, translate_integrity_error
 from app.core.errors import ConflictError, NotFoundError
 from app.db.dependencies import get_db
@@ -38,12 +43,20 @@ from app.schemas.domain import (
     SortOrder,
 )
 
-participations_router = APIRouter(prefix="/campaigns", tags=["campaign-participations"])
+participations_router = APIRouter(
+    prefix="/campaigns",
+    tags=["campaign-participations"],
+    dependencies=[Depends(get_current_principal)],
+)
 participation_items_router = APIRouter(
     prefix="/campaign-participations",
     tags=["campaign-participations"],
+    dependencies=[Depends(get_current_principal)],
 )
-results_router = APIRouter(tags=["campaign-results"])
+results_router = APIRouter(
+    tags=["campaign-results"],
+    dependencies=[Depends(get_current_principal)],
+)
 
 _PARTICIPATION_SORT_COLUMNS = {
     "agreed_fee_usd": CampaignParticipation.agreed_fee_usd,
@@ -112,10 +125,13 @@ def list_campaign_participations(
     sort_order: SortOrder = Query(default="asc"),
     pagination: PaginationParams = Depends(get_pagination),
     db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
 ) -> PageResponse[ParticipationResponse]:
     """List creator participations belonging to a campaign."""
-    if db.scalar(select(Campaign.id).where(Campaign.id == campaign_id)) is None:
+    camp_brand = db.scalar(select(Campaign.brand_id).where(Campaign.id == campaign_id))
+    if camp_brand is None:
         raise NotFoundError("Campaign not found.")
+    assert_brand_access(principal, camp_brand)
 
     filters = [CampaignParticipation.campaign_id == campaign_id]
     if status_filter is not None:
@@ -166,6 +182,7 @@ def create_campaign_participation(
     campaign_id: UUID,
     payload: ParticipationCreate,
     db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
 ) -> ParticipationResponse:
     """Link an active creator and active profile to a campaign with baseline temporal validation.
 
@@ -179,6 +196,9 @@ def create_campaign_participation(
     if campaign is None:
         db.rollback()
         raise NotFoundError("Campaign not found.")
+    if principal.auth_enforced and principal.role == "brand" and principal.brand_id != campaign.brand_id:
+        db.rollback()
+        assert_brand_access(principal, campaign.brand_id)
 
     creator = db.scalar(
         select(Creator).where(Creator.id == payload.creator_id).with_for_update(read=True)
@@ -269,11 +289,15 @@ def create_campaign_participation(
 def get_participation(
     participation_id: UUID,
     db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
 ) -> ParticipationResponse:
     """Return a single campaign participation or 404."""
     participation = db.get(CampaignParticipation, participation_id)
     if participation is None:
         raise NotFoundError("Campaign participation not found.")
+    camp_brand = db.scalar(select(Campaign.brand_id).where(Campaign.id == participation.campaign_id))
+    if camp_brand is not None:
+        assert_brand_access(principal, camp_brand)
     return ParticipationResponse.model_validate(participation)
 
 
@@ -286,11 +310,15 @@ def update_participation(
     participation_id: UUID,
     payload: ParticipationUpdate,
     db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
 ) -> ParticipationResponse:
     """Partially update mutable participation fields (FK identity fields are immutable)."""
     participation = db.get(CampaignParticipation, participation_id)
     if participation is None:
         raise NotFoundError("Campaign participation not found.")
+    camp_brand = db.scalar(select(Campaign.brand_id).where(Campaign.id == participation.campaign_id))
+    if camp_brand is not None:
+        assert_brand_access(principal, camp_brand)
 
     for field_name in payload.model_fields_set:
         setattr(participation, field_name, getattr(payload, field_name))
@@ -316,17 +344,22 @@ def update_participation(
 def delete_participation(
     participation_id: UUID,
     db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
 ) -> Response:
     """Lock the participation row, verify no results exist, then Core-delete atomically."""
     try:
         row = db.execute(
-            select(CampaignParticipation.id)
+            select(CampaignParticipation.id, CampaignParticipation.campaign_id)
             .where(CampaignParticipation.id == participation_id)
             .with_for_update()
         ).one_or_none()
         if row is None:
             db.rollback()
             raise NotFoundError("Campaign participation not found.")
+        camp_brand = db.scalar(select(Campaign.brand_id).where(Campaign.id == row.campaign_id))
+        if camp_brand is not None and principal.auth_enforced and principal.role == "brand" and principal.brand_id != camp_brand:
+            db.rollback()
+            assert_brand_access(principal, camp_brand)
 
         has_result = db.scalar(
             select(CampaignResult.id)
@@ -451,10 +484,17 @@ def list_participation_results(
     sort_order: SortOrder = Query(default="asc"),
     pagination: PaginationParams = Depends(get_pagination),
     db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
 ) -> PageResponse[CampaignResultResponse]:
     """List immutable outcome records belonging to a participation."""
-    if db.scalar(select(CampaignParticipation.id).where(CampaignParticipation.id == participation_id)) is None:
+    camp_brand = db.scalar(
+        select(Campaign.brand_id)
+        .join(CampaignParticipation, CampaignParticipation.campaign_id == Campaign.id)
+        .where(CampaignParticipation.id == participation_id)
+    )
+    if camp_brand is None:
         raise NotFoundError("Campaign participation not found.")
+    assert_brand_access(principal, camp_brand)
 
     return _list_results(
         base_filters=[CampaignResult.participation_id == participation_id],
@@ -488,10 +528,13 @@ def list_campaign_results(
     sort_order: SortOrder = Query(default="asc"),
     pagination: PaginationParams = Depends(get_pagination),
     db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
 ) -> PageResponse[CampaignResultResponse]:
     """List immutable outcome records across all participations in a campaign."""
-    if db.scalar(select(Campaign.id).where(Campaign.id == campaign_id)) is None:
+    camp_brand = db.scalar(select(Campaign.brand_id).where(Campaign.id == campaign_id))
+    if camp_brand is None:
         raise NotFoundError("Campaign not found.")
+    assert_brand_access(principal, camp_brand)
 
     return _list_results(
         base_filters=[CampaignParticipation.campaign_id == campaign_id],
@@ -519,6 +562,7 @@ def create_participation_result(
     participation_id: UUID,
     payload: CampaignResultCreate,
     db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
 ) -> CampaignResultResponse:
     """Create an immutable manual outcome record measured on or after campaign start.
 
@@ -541,6 +585,9 @@ def create_participation_result(
     if campaign is None:
         db.rollback()
         raise NotFoundError("Campaign not found.")
+    if principal.auth_enforced and principal.role == "brand" and principal.brand_id != campaign.brand_id:
+        db.rollback()
+        assert_brand_access(principal, campaign.brand_id)
 
     if db.scalar(
         select(CampaignParticipation.id).where(CampaignParticipation.id == participation_id)
@@ -601,9 +648,17 @@ def create_participation_result(
 def get_campaign_result(
     result_id: UUID,
     db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
 ) -> CampaignResultResponse:
     """Return a single immutable campaign result or 404."""
     result = db.get(CampaignResult, result_id)
     if result is None:
         raise NotFoundError("Campaign result not found.")
+    camp_brand = db.scalar(
+        select(Campaign.brand_id)
+        .join(CampaignParticipation, CampaignParticipation.campaign_id == Campaign.id)
+        .where(CampaignParticipation.id == result.participation_id)
+    )
+    if camp_brand is not None:
+        assert_brand_access(principal, camp_brand)
     return CampaignResultResponse.model_validate(result)

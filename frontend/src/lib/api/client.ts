@@ -4,6 +4,27 @@ export const API_BASE_URL = (
   process.env.NEXT_PUBLIC_API_BASE_URL ?? "http://localhost:8000/api/v1"
 ).replace(/\/+$/, "");
 
+const ACCESS_TOKEN_KEY = "spendwise_access_token";
+
+export function getStoredAccessToken(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage.getItem(ACCESS_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setStoredAccessToken(token: string | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (token) window.localStorage.setItem(ACCESS_TOKEN_KEY, token);
+    else window.localStorage.removeItem(ACCESS_TOKEN_KEY);
+  } catch {
+    // Ignore storage errors in restricted browser contexts.
+  }
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -69,9 +90,17 @@ export async function apiRequest<T>(
   }
 
   try {
+    const headers: Record<string, string> = {};
+    if (body !== undefined) {
+      headers["Content-Type"] = "application/json";
+    }
+    const token = getStoredAccessToken();
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    }
     const response = await fetch(buildUrl(path, query), {
       method,
-      headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+      headers: Object.keys(headers).length > 0 ? headers : undefined,
       body: body !== undefined ? JSON.stringify(body) : undefined,
       cache: "no-store",
       signal: controller.signal,

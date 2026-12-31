@@ -1,0 +1,154 @@
+"""Focused tests for POST /api/v1/agents/analyze (M7)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine
+from sqlalchemy.orm import Session, sessionmaker
+
+import app.db.models  # noqa: F401
+from app.core.config import Settings
+from app.core.rate_limit import rate_limiter
+from app.db.base import Base
+from app.db.dependencies import get_db
+from app.main import create_app
+
+
+def _sample_request(*, max_risk_score: float = 0.75, budget: float = 10000.0):
+    creator = {
+        "creator_id": "crt-agent-1",
+        "platform": "instagram",
+        "primary_category": "beauty",
+        "niche": "beauty",
+        "tier": "micro",
+        "country_code": "US",
+        "primary_language": "en",
+        "deliverables_count": 1,
+        "followers": 45000,
+        "avg_views": 12000,
+        "avg_likes": 1800,
+        "avg_comments": 95,
+        "avg_shares": 45,
+        "engagement_rate": 0.043,
+        "posts_last_30d": 12,
+        "engagement_volatility": 0.12,
+        "audience_authenticity_score": 0.92,
+        "brand_safety_score": 0.9,
+        "trust_score": 0.91,
+        "estimated_fee_usd": 2000.0,
+    }
+    return {
+        "prediction_request": {
+            "campaign": {
+                "campaign_id": "cmp-agent-test",
+                "budget_usd": budget,
+                "risk_ceiling": max_risk_score,
+                "duration_days": 30,
+                "objective": "conversions",
+                "target_category": "beauty",
+                "target_region": "US",
+                "currency": "USD",
+                "total_estimated_creator_fees_usd": 2000.0,
+            },
+            "creators": [{**creator, "agreed_fee_usd": 2000.0}],
+        },
+        "optimization_problem": {
+            "campaign_id": "cmp-agent-test",
+            "campaign_objective": "conversions",
+            "target_region": "US",
+            "optimization_objective": "maximize_expected_engagements",
+            "constraints": {
+                "total_budget_usd": budget,
+                "currency": "USD",
+                "min_creators": 1,
+                "max_risk_score": max_risk_score,
+                "require_active": True,
+            },
+            "candidates": [{**creator, "is_active": True, "is_synthetic": True}],
+            "is_synthetic": True,
+            "data_source": "synthetic",
+        },
+        "is_synthetic": True,
+        "data_source": "synthetic",
+    }
+
+
+@pytest.fixture(autouse=True)
+def _reset_limits():
+    rate_limiter.reset()
+    yield
+    rate_limiter.reset()
+
+
+def test_agent_analyze_success_validation_and_infeasible(client: TestClient) -> None:
+    # Validation error -> 422.
+    assert client.post("/api/v1/agents/analyze", json={"bad": "payload"}).status_code == 422
+
+    # Valid run -> completed with grounded recommendation.
+    resp = client.post("/api/v1/agents/analyze", json=_sample_request())
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["status"] == "completed"
+    assert body["recommendation"] is not None
+    assert body["recommendation"]["is_synthetic"] is True
+    assert body["errors"] == []
+
+    # Impossible budget (< creator fee) -> workflow fails safely with status="failed".
+    infeasible = client.post("/api/v1/agents/analyze", json=_sample_request(budget=100.0))
+    assert infeasible.status_code == 200
+    assert infeasible.json()["status"] == "failed"
+    assert len(infeasible.json()["errors"]) >= 1
+
+
+def test_agent_analyze_auth_and_rate_limit(tmp_path: Path) -> None:
+    db_path = tmp_path / f"agent_auth_{uuid4().hex[:6]}.db"
+    engine = create_engine(f"sqlite:///{db_path}")
+    Base.metadata.create_all(engine)
+    sf = sessionmaker(bind=engine, class_=Session, autoflush=False, autocommit=False, expire_on_commit=False)
+    app = create_app(
+        Settings(
+            _env_file=None,
+            app_env="test",
+            log_level="WARNING",
+            app_secret_key="x" * 40,
+            api_auth_enabled=True,
+            api_access_key="configured-api-key",
+            compute_rate_limit_per_minute=1,
+        )
+    )
+
+    def _override_db():
+        s = sf()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    app.dependency_overrides[get_db] = _override_db
+    try:
+        with TestClient(app) as client:
+            # Unauthenticated -> 401.
+            assert client.post("/api/v1/agents/analyze", json=_sample_request()).status_code == 401
+
+            reg = client.post(
+                "/api/v1/auth/register",
+                json={
+                    "email": "agent@brand.test",
+                    "full_name": "Agent User",
+                    "password": "StrongPassword123!",
+                    "brand_name": "Agent Brand",
+                },
+            ).json()
+            hdr = {"Authorization": f"Bearer {reg['access_token']}"}
+            assert client.post("/api/v1/agents/analyze", json=_sample_request(), headers=hdr).status_code == 200
+            # 2nd call hits rate limit -> 429.
+            limited = client.post("/api/v1/agents/analyze", json=_sample_request(), headers=hdr)
+            assert limited.status_code == 429
+            assert limited.json()["error"]["code"] == "RATE_LIMITED"
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()

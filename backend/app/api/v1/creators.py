@@ -12,6 +12,11 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
+from app.api.v1.auth_deps import (
+    AuthenticatedPrincipal,
+    get_current_principal,
+    require_admin,
+)
 from app.api.v1.dependencies import (
     escape_like,
     get_pagination,
@@ -37,8 +42,16 @@ from app.schemas.domain import (
     SortOrder,
 )
 
-router = APIRouter(prefix="/creators", tags=["creators"])
-profiles_router = APIRouter(prefix="/creator-profiles", tags=["creator-profiles"])
+router = APIRouter(
+    prefix="/creators",
+    tags=["creators"],
+    dependencies=[Depends(get_current_principal)],
+)
+profiles_router = APIRouter(
+    prefix="/creator-profiles",
+    tags=["creator-profiles"],
+    dependencies=[Depends(get_current_principal)],
+)
 
 _COUNTRY_CODE_PATTERN = re.compile(r"^[A-Z]{2}$")
 _CREATOR_SORT_COLUMNS = {
@@ -185,6 +198,7 @@ def get_creator(
 def create_creator(
     payload: CreatorCreate,
     db: Session = Depends(get_db),
+    _admin: AuthenticatedPrincipal = Depends(require_admin),
 ) -> CreatorResponse:
     """Create a manual (non-synthetic) creator with server-owned ID and provenance."""
     creator = Creator(
@@ -222,6 +236,7 @@ def update_creator(
     creator_id: UUID,
     payload: CreatorUpdate,
     db: Session = Depends(get_db),
+    _admin: AuthenticatedPrincipal = Depends(require_admin),
 ) -> CreatorResponse:
     """Partially update mutable creator fields without changing external_key or provenance."""
     creator = db.get(Creator, creator_id)
@@ -252,6 +267,7 @@ def update_creator(
 def deactivate_creator(
     creator_id: UUID,
     db: Session = Depends(get_db),
+    _admin: AuthenticatedPrincipal = Depends(require_admin),
 ) -> CreatorResponse:
     """Safely deactivate a creator (is_active=false) without deleting historical data."""
     creator = db.get(Creator, creator_id)
@@ -352,6 +368,7 @@ def create_creator_profile(
     creator_id: UUID,
     payload: CreatorPlatformProfileCreate,
     db: Session = Depends(get_db),
+    _admin: AuthenticatedPrincipal = Depends(require_admin),
 ) -> CreatorPlatformProfileResponse:
     """Create a manual platform profile attached to an existing creator."""
     if db.scalar(select(Creator.id).where(Creator.id == creator_id)) is None:
@@ -415,6 +432,7 @@ def update_creator_profile(
     profile_id: UUID,
     payload: CreatorPlatformProfileUpdate,
     db: Session = Depends(get_db),
+    _admin: AuthenticatedPrincipal = Depends(require_admin),
 ) -> CreatorPlatformProfileResponse:
     """Partially update mutable platform profile fields while enforcing fee bounds."""
     profile = db.get(CreatorPlatformProfile, profile_id)
@@ -463,6 +481,7 @@ def update_creator_profile(
 def deactivate_creator_profile(
     profile_id: UUID,
     db: Session = Depends(get_db),
+    _admin: AuthenticatedPrincipal = Depends(require_admin),
 ) -> CreatorPlatformProfileResponse:
     """Safely deactivate a platform profile (is_active=false) without deleting history."""
     profile = db.get(CreatorPlatformProfile, profile_id)

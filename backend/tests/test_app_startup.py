@@ -83,10 +83,20 @@ def test_settings_load_env_vars_cleanly(monkeypatch: pytest.MonkeyPatch) -> None
 
 def test_docs_disabled_in_production() -> None:
     """Interactive OpenAPI docs should be disabled when APP_ENV is production."""
-    prod_settings = Settings(_env_file=None, app_env="production", app_debug=False)
+    prod_settings = Settings(
+        _env_file=None,
+        app_env="production",
+        app_debug=False,
+        api_auth_enabled=True,
+        api_access_key="prod-access-key-value-1234567890",
+        app_secret_key="a" * 40,
+        cors_origins=["https://app.spendwise.example"],
+    )
     prod_app = create_app(prod_settings)
     with TestClient(prod_app) as client:
-        assert client.get("/api/v1/health").status_code == 200
+        resp = client.get("/api/v1/health")
+        assert resp.status_code == 200
+        assert "strict-transport-security" in resp.headers
         assert client.get("/api/v1/docs").status_code == 404
         assert client.get("/api/v1/openapi.json").status_code == 404
 
