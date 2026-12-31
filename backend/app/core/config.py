@@ -87,6 +87,8 @@ class Settings(BaseSettings):
     db_max_overflow: int = Field(default=5, ge=0, le=50)
     db_pool_timeout_seconds: int = Field(default=5, ge=1, le=60)
     db_connect_timeout_seconds: int = Field(default=3, ge=1, le=30)
+    db_statement_timeout_ms: int = Field(default=15000, ge=0, le=300000)
+    db_lock_timeout_ms: int = Field(default=5000, ge=0, le=60000)
     db_pool_recycle_seconds: int = Field(default=1800, ge=60)
     db_echo: bool = False
 

@@ -321,6 +321,9 @@ class OptimizationObjectiveDefinition(BaseModel):
     requires_ml_model: bool
 
 
+MAX_OPTIMIZATION_CANDIDATES = 200
+
+
 class OptimizationProblemInput(BaseModel):
     """Structured campaign budget optimization problem definition (no solver run)."""
 
@@ -333,7 +336,11 @@ class OptimizationProblemInput(BaseModel):
         default="maximize_expected_engagements"
     )
     constraints: CampaignConstraintConfig
-    candidates: list[CandidateCreatorInput] = Field(..., min_length=1)
+    candidates: list[CandidateCreatorInput] = Field(
+        ...,
+        min_length=1,
+        max_length=MAX_OPTIMIZATION_CANDIDATES,
+    )
     is_synthetic: bool = Field(default=True)
     data_source: str = Field(default="synthetic", max_length=32)
 
@@ -381,6 +388,7 @@ class CreatorEligibilityResult(BaseModel):
     effective_max_fee_usd: float
     effective_max_allocation_usd: float
     predicted_engagement_rate: float | None = None
+    was_clipped: bool = False
     expected_impressions: float | None = None
     expected_engagements: float | None = None
     exclusion_reasons: list[str]

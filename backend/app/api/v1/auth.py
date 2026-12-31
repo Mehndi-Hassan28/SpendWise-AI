@@ -23,6 +23,7 @@ from app.core.security import (
     create_refresh_token,
     decode_token,
     hash_password,
+    validate_signing_key,
     verify_dummy_password,
     verify_password,
 )
@@ -81,6 +82,9 @@ def register_user(
 
     Self-registration never allows choosing ``role`` or attaching to an existing ``brand_id``.
     """
+    settings: Settings = request.app.state.settings
+    validate_signing_key(settings)
+
     existing = db.scalar(select(User.id).where(User.email == payload.email))
     if existing is not None:
         raise ConflictError("An account with this email already exists.")
@@ -118,7 +122,7 @@ def register_user(
         ) from exc
 
     db.refresh(user)
-    return _issue_tokens(user, request.app.state.settings)
+    return _issue_tokens(user, settings)
 
 
 @router.post(

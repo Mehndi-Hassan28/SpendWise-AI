@@ -40,7 +40,7 @@ def _warnings_as_details(plan) -> list[dict]:
     dependencies=[Depends(compute_rate_limit("opt_allocate"))],
     summary="Optimize creator selection and campaign budget allocation",
 )
-async def optimize_allocation(
+def optimize_allocation(
     payload: BudgetOptimizationRequest,
     request: Request,
 ) -> BudgetOptimizationApiResponse:
@@ -88,7 +88,7 @@ async def optimize_allocation(
     dependencies=[Depends(compute_rate_limit("opt_scenarios"))],
     summary="Generate alternative creator allocation scenarios",
 )
-async def generate_scenarios(
+def generate_scenarios(
     payload: BudgetOptimizationRequest,
     request: Request,
 ) -> AlternativeScenarioApiResponse:
@@ -116,7 +116,7 @@ async def generate_scenarios(
     dependencies=[Depends(compute_rate_limit("opt_compare"))],
     summary="Compare generated allocation scenarios",
 )
-async def compare_scenarios(
+def compare_scenarios(
     payload: ScenarioComparisonRequest,
 ) -> ScenarioComparisonApiResponse:
     """Compare an M4.4 scenario set with the M4.5 service."""

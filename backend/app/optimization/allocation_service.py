@@ -8,8 +8,16 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict
 
 from app.ml.risk_model import RISK_LEVEL_LOW_MAX, RISK_LEVEL_MEDIUM_MAX, assess_campaign_risk
-from app.optimization.engine import OptimizationResult, optimize_campaign
+from app.optimization.engine import (
+    DEFAULT_SOLVER_TIME_LIMIT_SECONDS,
+    OptimizationResult,
+    SolveBudget,
+    optimize_campaign,
+)
 from app.schemas.optimization import ConstraintIssue, OptimizationProblemInput
+
+DEFAULT_MAX_SOLVES_PER_ALLOCATION = 100
+DEFAULT_TOTAL_TIME_BUDGET_SECONDS = 15.0
 
 
 class CreatorAllocationBreakdown(BaseModel):
@@ -81,7 +89,7 @@ def _campaign_risk_input(problem, result: OptimizationResult, creators_by_id):
             "expected_engagements": allocation.predicted_engagements,
             "predicted_engagement_rate": allocation.predicted_engagement_rate,
             "fee_usd": allocation.allocation_usd,
-            "was_clipped": False,
+            "was_clipped": bool(allocation.was_clipped),
         })
     count = len(result.selected_creators)
     context = {
@@ -110,20 +118,46 @@ def allocate_campaign(
     *,
     bundle: Mapping[str, Any] | None = None,
     attach_ml_predictions: bool = True,
+    time_limit_seconds: float = DEFAULT_SOLVER_TIME_LIMIT_SECONDS,
+    solve_budget: SolveBudget | None = None,
 ) -> CreatorAllocationPlan:
     """Return a detailed, risk-gated allocation plan using the M4.2 engine."""
     creators_by_id = {creator.creator_id: creator for creator in problem.candidates}
+    active_budget = (
+        solve_budget
+        if solve_budget is not None
+        else SolveBudget(
+            max_solves=DEFAULT_MAX_SOLVES_PER_ALLOCATION,
+            total_time_seconds=DEFAULT_TOTAL_TIME_BUDGET_SECONDS,
+        )
+    )
     risk_assessment = None
     excluded_rosters: list[frozenset[str]] = []
     risk_rejected = False
     warnings: list[ConstraintIssue] = []
     result = None
     for _ in range(100):
+        if not active_budget.can_solve():
+            if result is not None:
+                result = result.model_copy(update={"solver_status": "SOLVE_BUDGET_EXHAUSTED"})
+            else:
+                result = OptimizationResult(
+                    selected_creators=[],
+                    total_allocated_budget_usd=0.0,
+                    remaining_budget_usd=problem.constraints.total_budget_usd,
+                    solver_status="SOLVE_BUDGET_EXHAUSTED",
+                    warnings=[],
+                    is_synthetic=problem.is_synthetic,
+                    data_source=problem.data_source,
+                )
+            break
         result = optimize_campaign(
             problem,
             bundle=bundle,
             attach_ml_predictions=attach_ml_predictions,
             excluded_rosters=excluded_rosters,
+            time_limit_seconds=time_limit_seconds,
+            solve_budget=active_budget,
         )
         if result.solver_status not in {"OPTIMAL", "FEASIBLE"}:
             break
@@ -164,13 +198,19 @@ def allocate_campaign(
     if result is None:
         raise RuntimeError("M4.2 optimization engine did not return a result.")
     warnings = list(result.warnings) + warnings
-    if risk_rejected:
+    feasible = result.solver_status in {"OPTIMAL", "FEASIBLE"}
+    if result.solver_status == "SOLVE_BUDGET_EXHAUSTED":
+        warnings.append(ConstraintIssue(
+            code="SOLVE_BUDGET_EXHAUSTED", severity="error",
+            field="solver_status",
+            message="Optimization solve budget or time limit was reached before completing the search.",
+        ))
+    elif risk_rejected and not feasible:
         warnings.append(ConstraintIssue(
             code="RISK_INFEASIBLE_ROSTERS_EXHAUSTED", severity="error",
             field="constraints.max_risk_score",
             message="No risk-compliant roster was found among the feasible M4.2 roster combinations.",
         ))
-    feasible = result.solver_status in {"OPTIMAL", "FEASIBLE"}
 
     breakdown = []
     if feasible:

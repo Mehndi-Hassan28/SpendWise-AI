@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import logging
+from pathlib import Path
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Request
 
 from app.api.v1.auth_deps import compute_rate_limit, get_current_principal
 from app.agents.workflow import (
@@ -13,6 +14,7 @@ from app.agents.workflow import (
     execute_campaign_analysis_workflow,
 )
 from app.core.errors import BadRequestError, ServiceUnavailableError
+from app.ml.creator_model import use_model_path
 
 logger = logging.getLogger(__name__)
 router = APIRouter(
@@ -32,10 +34,16 @@ router = APIRouter(
         "M4.3 budget allocation, and grounded recommendation generation."
     ),
 )
-def analyze_campaign(payload: CampaignAnalysisRequest) -> CampaignAnalysisState:
-    """Invoke the existing synchronous LangGraph workflow without altering its logic."""
+def analyze_campaign(
+    payload: CampaignAnalysisRequest,
+    request: Request,
+) -> CampaignAnalysisState:
+    """Invoke the existing synchronous LangGraph workflow using configured model path."""
+    configured = getattr(request.app.state, "ml_model_path", None)
+    model_path = Path(configured) if configured is not None else None
     try:
-        return execute_campaign_analysis_workflow(payload)
+        with use_model_path(model_path):
+            return execute_campaign_analysis_workflow(payload)
     except ValueError as exc:
         raise BadRequestError(str(exc)) from exc
     except Exception as exc:

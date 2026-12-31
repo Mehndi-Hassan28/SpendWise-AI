@@ -37,7 +37,11 @@ from app.schemas.domain import (
     SortOrder,
 )
 
-router = APIRouter(prefix="/campaigns", tags=["campaigns"])
+router = APIRouter(
+    prefix="/campaigns",
+    tags=["campaigns"],
+    dependencies=[Depends(get_current_principal)],
+)
 
 _DELETABLE_STATUSES = ("draft", "planned")
 _SORT_COLUMNS = {

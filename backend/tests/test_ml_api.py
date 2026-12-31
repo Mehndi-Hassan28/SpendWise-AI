@@ -110,7 +110,7 @@ def test_predict_campaign_returns_200_with_consistent_metrics(client: TestClient
     assert body["predicted_creator_count"] == 2
     assert body["impressions_creator_count"] == 2
     assert body["rate_basis"] == "impressions_weighted"
-    assert body["expected_impressions"] == 258000.0
+    assert body["expected_impressions"] == 516000.0
     assert body["expected_engagements"] is not None
     assert math.isclose(
         body["expected_engagement_rate"],

@@ -30,7 +30,11 @@ from app.schemas.domain import (
     SortOrder,
 )
 
-router = APIRouter(prefix="/brands", tags=["brands"])
+router = APIRouter(
+    prefix="/brands",
+    tags=["brands"],
+    dependencies=[Depends(get_current_principal)],
+)
 
 _SORT_COLUMNS = {
     "name": Brand.name,
