@@ -31,6 +31,7 @@ from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
 from sqlalchemy.orm import Session
 
+from app.api.v1.auth_deps import AuthenticatedPrincipal
 from app.core.config import Settings, normalize_database_url
 from app.db.models import (
     Brand,
@@ -59,6 +60,14 @@ DEFAULT_AS_OF = datetime(2026, 12, 30, 0, 0, 0, tzinfo=timezone.utc)
 _SUBPROCESS_TIMEOUT_SECONDS = 120
 _ADVISORY_LOCK_WAITER_TIMEOUT_SECONDS = 20.0
 _ADVISORY_LOCK_HOLDER_TIMEOUT_SECONDS = 25.0
+
+_TEST_PRINCIPAL = AuthenticatedPrincipal(
+    user_id=None,
+    email="pg-test@local",
+    role="admin",
+    brand_id=None,
+    auth_enforced=False,
+)
 
 _TABLE_MODELS: tuple[tuple[str, type[Any]], ...] = (
     ("brands", Brand),
@@ -644,7 +653,11 @@ def test_campaign_delete_concurrent_participation_safety(
         try:
             with Session(deleter_engine) as deleter_session:
                 try:
-                    delete_campaign(campaign_id=campaign_id, db=deleter_session)
+                    delete_campaign(
+                        campaign_id=campaign_id,
+                        db=deleter_session,
+                        principal=_TEST_PRINCIPAL,
+                    )
                     return None
                 except ConflictError as exc:
                     return exc
@@ -850,7 +863,11 @@ def test_participation_delete_concurrent_result_safety(
         try:
             with Session(deleter_engine) as deleter_session:
                 try:
-                    delete_participation(participation_id=participation_id, db=deleter_session)
+                    delete_participation(
+                        participation_id=participation_id,
+                        db=deleter_session,
+                        principal=_TEST_PRINCIPAL,
+                    )
                     return None
                 except ConflictError as exc:
                     return exc
@@ -1002,6 +1019,7 @@ def test_participation_create_blocks_on_concurrent_deactivation(
                             content_format="reel",
                         ),
                         db=worker_session,
+                        principal=_TEST_PRINCIPAL,
                     )
                     return None
                 except ConflictError as exc:
@@ -1174,6 +1192,7 @@ def test_result_create_blocks_on_concurrent_campaign_date_update(
                             attributed_revenue_usd=Decimal("100.00"),
                         ),
                         db=worker_session,
+                        principal=_TEST_PRINCIPAL,
                     )
                     return None
                 except RequestValidationError as exc:

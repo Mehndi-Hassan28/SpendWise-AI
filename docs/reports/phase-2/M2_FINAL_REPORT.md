@@ -1,6 +1,6 @@
 # M2 Final Verification Report — Data Layer, Synthetic Seed & Reproducibility
 
-> **Scope:** Covers **M2.1–M2.6** (domain schema, ORM models, initial Alembic migration, deterministic synthetic generator, idempotent PostgreSQL seed CLI, and live PostgreSQL 16 integrity/reproducibility verification). Does **not** claim completion of a domain CRUD HTTP API (pending).
+> **Historical Scope Note:** This report records the completed **M2.1–M2.6** verification baseline (domain schema, ORM models, initial Alembic migration, deterministic synthetic generator, idempotent PostgreSQL seed CLI, and live PostgreSQL 16 integrity/reproducibility verification). The subsequent **M2.7 Domain CRUD HTTP APIs** milestone is now implemented and documented separately in [M2_7_FINAL_REPORT.md](M2_7_FINAL_REPORT.md).
 
 ## 1. Completed Milestones
 
@@ -68,7 +68,7 @@ Computed using explicit type-tagged canonical JSON serialization (`null`, `bool`
 
 ## 5. Known Issues & Remaining Items
 
-1. **Domain CRUD HTTP API not implemented (pending M2 deliverable):** No `/api/v1` CRUD endpoints exist yet for brands, creators, profiles, metric snapshots, campaigns, participations, or results.
+1. **Domain CRUD HTTP APIs (historical M2.6 gap — superseded by M2.7):** At the time of M2.6, no `/api/v1` CRUD endpoints existed yet. Those endpoints have since been delivered across M2.7 Stages 1–3 (`PR #12`, `PR #14`, `PR #16`); see [M2_7_FINAL_REPORT.md](M2_7_FINAL_REPORT.md) for current verification and acceptance status.
 2. **`JSONB` `None` storage semantics (pre-existing M2.1 behavior, documented & tested):** `AudienceSummaryType = JSON().with_variant(JSONB(), "postgresql")` uses SQLAlchemy's default `none_as_null=False`, persisting Python `None` as JSON `'null'` rather than SQL `NULL` on PostgreSQL. Changing this requires a deliberate schema/model review if SQL `IS NULL` filtering is needed.
 3. **`docker-compose.yml` env forwarding:** `DATA_SOURCE_MODE`, `RANDOM_SEED`, `SEED_VERSION`, and `DATASET_AS_OF` are not forwarded in `x-backend-common.environment`, so Docker seed runs fall back to `Settings` defaults unless overridden explicitly.
 4. **Local Docker image rebuild needed:** The existing `spendwise-ai-backend:local` image predates PR #9 (`ortools==9.14.6206`) and needs rebuilding before running Phase 4 endpoints inside Compose.
