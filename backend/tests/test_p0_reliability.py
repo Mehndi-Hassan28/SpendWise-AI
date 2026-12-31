@@ -179,7 +179,8 @@ def test_register_validates_signing_key_before_committing(tmp_path: Path) -> Non
                     "brand_name": "Orphan Brand",
                 },
             )
-            assert resp.status_code == 401
+            assert resp.status_code == 503
+            assert resp.json()["error"]["code"] == "AUTH_CONFIG_ERROR"
         with sf() as session:
             assert session.scalars(select(User)).all() == []
             assert session.scalars(select(Brand)).all() == []

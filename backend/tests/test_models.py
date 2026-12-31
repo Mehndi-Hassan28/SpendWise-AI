@@ -189,8 +189,8 @@ def test_dataset_settings_defaults_and_validation() -> None:
 
 
 def test_exactly_seven_tables_and_postgresql_column_variants() -> None:
-    """Metadata contains exactly the seven M2.1 tables with PostgreSQL UUID and JSONB types."""
-    assert set(Base.metadata.tables.keys()) == EXPECTED_TABLES
+    """Metadata contains the 7 M2.1 domain tables plus M7/P1 auth tables with UUID/JSONB types."""
+    assert set(Base.metadata.tables.keys()) == EXPECTED_TABLES | {"users", "refresh_tokens"}
 
     for table_name in EXPECTED_TABLES:
         table = Base.metadata.tables[table_name]
