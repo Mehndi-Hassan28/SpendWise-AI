@@ -12,7 +12,11 @@ from app.optimization.allocation_service import (
     CreatorAllocationBreakdown,
     allocate_campaign,
 )
+from app.optimization.engine import DEFAULT_SOLVER_TIME_LIMIT_SECONDS, SolveBudget
 from app.schemas.optimization import ConstraintIssue, OptimizationObjective, OptimizationProblemInput
+
+DEFAULT_MAX_SOLVES_PER_SCENARIO_SET = 120
+DEFAULT_SCENARIO_TIME_BUDGET_SECONDS = 20.0
 
 ScenarioStatus = Literal["AVAILABLE", "DUPLICATE", "INFEASIBLE", "UNAVAILABLE", "ERROR"]
 
@@ -124,10 +128,18 @@ def generate_alternative_scenarios(
             {"min_creators": diversified_constraints.min_creators},
         ))
 
+    shared_budget = SolveBudget(
+        max_solves=DEFAULT_MAX_SOLVES_PER_SCENARIO_SET,
+        total_time_seconds=DEFAULT_SCENARIO_TIME_BUDGET_SECONDS,
+    )
     for name, objective, variant, overrides in variants:
         try:
             plan = allocate_campaign(
-                variant, bundle=bundle, attach_ml_predictions=attach_ml_predictions
+                variant,
+                bundle=bundle,
+                attach_ml_predictions=attach_ml_predictions,
+                time_limit_seconds=DEFAULT_SOLVER_TIME_LIMIT_SECONDS,
+                solve_budget=shared_budget,
             )
         except Exception as exc:
             scenario = _unavailable_scenario(

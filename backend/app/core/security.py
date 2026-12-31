@@ -54,6 +54,11 @@ def _resolve_signing_key(settings: Settings) -> str:
     return secret
 
 
+def validate_signing_key(settings: Settings) -> None:
+    """Validate that the JWT signing secret is configured before mutating DB state."""
+    _resolve_signing_key(settings)
+
+
 def _create_token(
     *,
     user_id: UUID,

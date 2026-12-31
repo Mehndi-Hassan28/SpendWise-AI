@@ -18,8 +18,8 @@ from typing import Any
 
 from app.ml.creator_model import (
     DEFAULT_MODEL_PATH,
-    load_creator_model,
-    predict_creator_performance,
+    load_creator_model_cached,
+    predict_creator_performance_raw,
 )
 from app.ml.feature_engineering import (
     Dataset,
@@ -29,7 +29,11 @@ from app.ml.feature_engineering import (
 )
 
 CAMPAIGN_MODEL_VERSION = "m3.4-campaign-aggregation-v1"
-IMPRESSIONS_FORMULA = "avg_views * deliverables_count (pre-campaign baseline; no outcome data used)"
+IMPRESSIONS_PER_VIEW_MULTIPLIER = 2.0
+IMPRESSIONS_FORMULA = (
+    "avg_views * deliverables_count * 2 "
+    "(pre-campaign baseline aligned with synthetic impressions; no outcome data used)"
+)
 
 
 def _finite_number(value: Any) -> float | None:
@@ -122,7 +126,7 @@ def predict_campaign_performance(
     creator_features_list: Sequence[Mapping[str, Any]],
     *,
     bundle: Mapping[str, Any] | None = None,
-    model_path: str | Path = DEFAULT_MODEL_PATH,
+    model_path: str | Path | None = None,
     is_synthetic: bool | None = None,
 ) -> dict[str, Any]:
     """Predict campaign-level impressions, engagements, and engagement rate.
@@ -135,7 +139,7 @@ def predict_campaign_performance(
     if not isinstance(creator_features_list, Sequence) or isinstance(creator_features_list, (str, bytes)):
         raise ValueError("creator_features_list must be a sequence of creator feature mappings.")
 
-    loaded_bundle = load_creator_model(model_path) if bundle is None else bundle
+    loaded_bundle = load_creator_model_cached(model_path) if bundle is None else bundle
     warnings: list[str] = []
 
     campaign_id = str(campaign["campaign_id"]) if campaign.get("campaign_id") is not None else (
@@ -164,8 +168,8 @@ def predict_campaign_performance(
         creator_id, raw_features = _unpack_creator_entry(entry, idx)
         combined = _build_creator_input(raw_features, campaign)
 
-        prediction = predict_creator_performance(combined, bundle=loaded_bundle)
-        raw_rate = _finite_number(prediction.get("predicted_value"))
+        raw_value, _bundle = predict_creator_performance_raw(combined, bundle=loaded_bundle)
+        raw_rate = _finite_number(raw_value)
         if raw_rate is None:
             warnings.append(f"Non-finite creator prediction for entry {idx}; skipped.")
             continue
@@ -184,7 +188,7 @@ def predict_campaign_performance(
         expected_impressions: float | None = None
         expected_engagements: float | None = None
         if avg_views is not None and deliverables is not None:
-            expected_impressions = avg_views * deliverables
+            expected_impressions = avg_views * deliverables * IMPRESSIONS_PER_VIEW_MULTIPLIER
             expected_engagements = expected_impressions * clipped_rate
             expected_impressions_values.append(expected_impressions)
             expected_engagements_values.append(expected_engagements)
@@ -302,7 +306,7 @@ def predict_campaigns_from_dataset(
     dataset: Dataset | None = None,
     *,
     bundle: Mapping[str, Any] | None = None,
-    model_path: str | Path = DEFAULT_MODEL_PATH,
+    model_path: str | Path | None = None,
 ) -> list[dict[str, Any]]:
     """Predict pre-outcome performance for every campaign in a dataset bundle.
 
@@ -310,7 +314,7 @@ def predict_campaigns_from_dataset(
     are never accessed.
     """
     loaded_dataset = load_dataset() if dataset is None else dataset
-    loaded_bundle = load_creator_model(model_path) if bundle is None else bundle
+    loaded_bundle = load_creator_model_cached(model_path) if bundle is None else bundle
     is_synthetic = bool(loaded_dataset.get("metadata", {}).get("is_synthetic", False))
 
     campaign_features_by_id = {

@@ -11,8 +11,12 @@ from app.core.config import Settings
 from app.main import create_app
 
 
-def test_ready_returns_200_when_database_is_reachable() -> None:
-    """GET /api/v1/ready should return HTTP 200 and structured payload when DB responds."""
+def test_ready_returns_200_when_database_is_reachable(monkeypatch: pytest.MonkeyPatch) -> None:
+    """GET /api/v1/ready should return HTTP 200 and structured payload when DB and ML are ready."""
+    monkeypatch.setattr(
+        "app.api.v1.ready.check_ml_artifact_readiness",
+        lambda _req: (True, "ok"),
+    )
     settings = Settings(
         _env_file=None,
         app_env="test",
@@ -38,12 +42,16 @@ def test_ready_returns_200_when_database_is_reachable() -> None:
         assert body["service"] == "spendwise-ai-backend"
         assert body["version"] == "0.1.0"
         assert body["environment"] == "test"
-        assert body["checks"] == {"database": "ok"}
+        assert body["checks"] == {"database": "ok", "ml_model": "ok"}
         assert datetime.fromisoformat(body["timestamp"]).tzinfo is not None
 
 
-def test_ready_returns_503_when_database_is_not_configured() -> None:
+def test_ready_returns_503_when_database_is_not_configured(monkeypatch: pytest.MonkeyPatch) -> None:
     """GET /api/v1/ready should return HTTP 503 without leaking config when unset."""
+    monkeypatch.setattr(
+        "app.api.v1.ready.check_ml_artifact_readiness",
+        lambda _req: (True, "ok"),
+    )
     settings = Settings(_env_file=None, app_env="test", database_url="")
     test_app = create_app(settings)
     with TestClient(test_app) as client:
@@ -51,7 +59,7 @@ def test_ready_returns_503_when_database_is_not_configured() -> None:
         assert response.status_code == 503
         body = response.json()
         assert body["status"] == "not_ready"
-        assert body["checks"] == {"database": "not_configured"}
+        assert body["checks"] == {"database": "not_configured", "ml_model": "ok"}
 
         # Liveness endpoint remains independent of database state.
         health = client.get("/api/v1/health")
@@ -69,6 +77,10 @@ def test_ready_returns_503_without_leaking_credentials_when_db_unavailable(
         "app.api.v1.ready.check_database_connection",
         lambda **_: (False, "unavailable"),
     )
+    monkeypatch.setattr(
+        "app.api.v1.ready.check_ml_artifact_readiness",
+        lambda _req: (True, "ok"),
+    )
 
     test_app = create_app(settings)
     with TestClient(test_app) as client:
@@ -78,7 +90,7 @@ def test_ready_returns_503_without_leaking_credentials_when_db_unavailable(
 
         body = response.json()
         assert body["status"] == "not_ready"
-        assert body["checks"] == {"database": "unavailable"}
+        assert body["checks"] == {"database": "unavailable", "ml_model": "ok"}
 
         text = response.text.lower()
         assert "super-secret-db-pass" not in text
@@ -105,6 +117,10 @@ def test_custom_app_shutdown_does_not_dispose_default_cached_engine(
     from app.core.config import get_settings
     from app.db.session import dispose_engine, get_engine
 
+    monkeypatch.setattr(
+        "app.api.v1.ready.check_ml_artifact_readiness",
+        lambda _req: (True, "ok"),
+    )
     dispose_engine()
     get_settings.cache_clear()
     monkeypatch.setenv("APP_ENV", "test")
@@ -130,6 +146,10 @@ def test_default_app_reuses_cached_engine_even_after_settings_cache_clear(
     from app.core.config import get_settings
     from app.db.session import dispose_engine, get_engine
 
+    monkeypatch.setattr(
+        "app.api.v1.ready.check_ml_artifact_readiness",
+        lambda _req: (True, "ok"),
+    )
     dispose_engine()
     get_settings.cache_clear()
     monkeypatch.setenv("APP_ENV", "test")

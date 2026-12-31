@@ -35,6 +35,7 @@ class HealthResponse(BaseModel):
 
 
 DatabaseStatus = Literal["ok", "unavailable", "not_configured"]
+MLModelStatus = Literal["ok", "missing", "invalid", "unavailable"]
 
 
 class ReadinessChecks(BaseModel):
@@ -43,6 +44,10 @@ class ReadinessChecks(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     database: DatabaseStatus = Field(..., description="PostgreSQL connectivity status.")
+    ml_model: MLModelStatus = Field(
+        default="ok",
+        description="Required ML creator prediction artifact status.",
+    )
 
 
 class ReadinessResponse(BaseModel):

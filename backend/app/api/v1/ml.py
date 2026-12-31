@@ -146,7 +146,7 @@ def _sanitize_evaluation_report(report: dict[str, Any]) -> dict[str, Any]:
         "Predictions from the synthetic baseline model are preliminary."
     ),
 )
-async def predict_creator(
+def predict_creator(
     payload: CreatorPredictionRequest,
     request: Request,
 ) -> CreatorPredictionResponse:
@@ -178,7 +178,7 @@ async def predict_creator(
         "Final campaign outcomes are not accepted."
     ),
 )
-async def predict_campaign(
+def predict_campaign(
     payload: CampaignPredictionRequest,
     request: Request,
 ) -> CampaignPredictionResponse:
@@ -204,7 +204,7 @@ async def predict_campaign(
         "Returns overall risk level, score, factor breakdown, and explanations."
     ),
 )
-async def assess_risk(
+def assess_risk(
     payload: CampaignPredictionRequest,
     request: Request,
 ) -> CampaignRiskResponse:
@@ -230,7 +230,7 @@ async def assess_risk(
         "sample sizes, and limitations without exposing internal IDs or file paths."
     ),
 )
-async def get_evaluation_summary(request: Request) -> ModelEvaluationSummaryResponse:
+def get_evaluation_summary(request: Request) -> ModelEvaluationSummaryResponse:
     """Return a safe summary of M3.3–M3.5 evaluation results."""
     bundle = _load_model_bundle_safely(request)
     try:
