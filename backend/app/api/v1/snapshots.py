@@ -11,6 +11,11 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.api.v1.auth_deps import (
+    AuthenticatedPrincipal,
+    get_current_principal,
+    require_admin,
+)
 from app.api.v1.dependencies import get_pagination, translate_integrity_error
 from app.core.errors import NotFoundError
 from app.db.dependencies import get_db
@@ -23,10 +28,15 @@ from app.schemas.domain import (
     SortOrder,
 )
 
-snapshots_router = APIRouter(prefix="/creator-profiles", tags=["creator-metric-snapshots"])
+snapshots_router = APIRouter(
+    prefix="/creator-profiles",
+    tags=["creator-metric-snapshots"],
+    dependencies=[Depends(get_current_principal)],
+)
 snapshot_items_router = APIRouter(
     prefix="/creator-metric-snapshots",
     tags=["creator-metric-snapshots"],
+    dependencies=[Depends(get_current_principal)],
 )
 
 _SORT_COLUMNS = {
@@ -131,6 +141,7 @@ def create_profile_snapshot(
     profile_id: UUID,
     payload: MetricSnapshotCreate,
     db: Session = Depends(get_db),
+    _admin: AuthenticatedPrincipal = Depends(require_admin),
 ) -> MetricSnapshotResponse:
     """Append an immutable manual metric snapshot for an existing platform profile."""
     if db.scalar(select(CreatorPlatformProfile.id).where(CreatorPlatformProfile.id == profile_id)) is None:

@@ -10,6 +10,12 @@ from sqlalchemy import delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.api.v1.auth_deps import (
+    AuthenticatedPrincipal,
+    assert_brand_access,
+    get_current_principal,
+    require_admin,
+)
 from app.api.v1.dependencies import get_pagination, translate_integrity_error
 from app.core.errors import NotFoundError
 from app.db.dependencies import get_db
@@ -70,6 +76,7 @@ def list_brands(
     sort_order: SortOrder = Query(default="asc"),
     pagination: PaginationParams = Depends(get_pagination),
     db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
 ) -> PageResponse[BrandResponse]:
     """List brands with filtering, sorting, and offset pagination."""
     industry_val = _require_non_blank("industry", industry)
@@ -77,6 +84,8 @@ def list_brands(
     search_val = _require_non_blank("search", search)
 
     filters = []
+    if principal.auth_enforced and principal.role == "brand":
+        filters.append(Brand.id == principal.brand_id)
     if industry_val is not None:
         filters.append(Brand.industry == industry_val)
     if primary_region_val is not None:
@@ -130,8 +139,10 @@ def list_brands(
 def get_brand(
     brand_id: UUID,
     db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
 ) -> BrandResponse:
     """Return a single brand or 404 if it does not exist."""
+    assert_brand_access(principal, brand_id)
     brand = db.get(Brand, brand_id)
     if brand is None:
         raise NotFoundError("Brand not found.")
@@ -147,6 +158,7 @@ def get_brand(
 def create_brand(
     payload: BrandCreate,
     db: Session = Depends(get_db),
+    _admin: AuthenticatedPrincipal = Depends(require_admin),
 ) -> BrandResponse:
     """Create a manual (non-synthetic) brand with server-owned ID and timestamps."""
     brand = Brand(
@@ -185,8 +197,10 @@ def update_brand(
     brand_id: UUID,
     payload: BrandUpdate,
     db: Session = Depends(get_db),
+    principal: AuthenticatedPrincipal = Depends(get_current_principal),
 ) -> BrandResponse:
     """Partially update mutable brand fields without modifying ID or provenance."""
+    assert_brand_access(principal, brand_id)
     brand = db.get(Brand, brand_id)
     if brand is None:
         raise NotFoundError("Brand not found.")
@@ -216,6 +230,7 @@ def update_brand(
 def delete_brand(
     brand_id: UUID,
     db: Session = Depends(get_db),
+    _admin: AuthenticatedPrincipal = Depends(require_admin),
 ) -> Response:
     """Delete a brand via Core DELETE so DB ``ON DELETE RESTRICT`` is enforced directly."""
     try:
