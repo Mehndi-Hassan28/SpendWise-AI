@@ -1,6 +1,13 @@
-import type { ReactNode } from "react";
-import { AIStudioNavigation } from "@/components/ai-studio/ai-studio-navigation";
+import { Suspense, type ReactNode } from "react";
+import { WorkflowBar } from "@/components/ai-studio/workflow-bar";
 
 export default function AIStudioLayout({ children }: { children: ReactNode }) {
-  return <div className="ai-studio-workspace"><AIStudioNavigation />{children}</div>;
+  return (
+    <div className="ai-studio-workspace">
+      <Suspense fallback={null}>
+        <WorkflowBar />
+      </Suspense>
+      {children}
+    </div>
+  );
 }

@@ -8,6 +8,7 @@ from typing import Any
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import OperationalError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.schemas.common import ErrorBody, ErrorResponse
@@ -248,6 +249,24 @@ def register_exception_handlers(app: FastAPI) -> None:
             status_code=exc.status_code,
             code=code,
             message=message,
+        )
+
+    @app.exception_handler(OperationalError)
+    async def handle_database_operational_error(
+        request: Request, exc: OperationalError
+    ) -> JSONResponse:
+        # Registered specifically so Starlette routes it through ExceptionMiddleware
+        # (inside CORSMiddleware) rather than ServerErrorMiddleware (outside CORS).
+        logger.error(
+            "Database operational error type=%s request_id=%s",
+            type(exc).__name__,
+            getattr(request.state, "request_id", None),
+        )
+        return _build_error_response(
+            request,
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            code="DATABASE_UNAVAILABLE",
+            message="The database service is currently unavailable.",
         )
 
     @app.exception_handler(Exception)

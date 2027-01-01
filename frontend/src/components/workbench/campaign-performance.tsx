@@ -1,9 +1,11 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import {
+  ArrowLeft,
+  ArrowRight,
   BarChart3,
   CheckCircle2,
   CreditCard,
@@ -13,7 +15,6 @@ import {
   ShieldCheck,
   Sparkles,
   Trash2,
-  Users,
 } from "lucide-react";
 import {
   createCampaignParticipation,
@@ -33,7 +34,6 @@ import {
   type AttributionModel,
   type Brand,
   type Campaign,
-  type CampaignObjective,
   type CampaignParticipation,
   type CampaignResult,
   type CampaignStatus,
@@ -51,6 +51,7 @@ import {
   formatUsd,
   toNumber,
 } from "@/lib/workbench-utils";
+import { useWorkflow } from "@/components/workflow/workflow-context";
 import { ChartCard } from "@/components/ui/chart-card";
 import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { EmptyState } from "@/components/ui/empty-state";
@@ -60,18 +61,36 @@ import { PageHeader } from "@/components/ui/page-header";
 import { StatCard } from "@/components/ui/stat-card";
 import { StatusBadge } from "@/components/ui/status-badge";
 import { ProvenanceTag } from "@/components/workbench/provenance-tag";
-import { MotionReveal } from "@/components/ui/motion-reveal";
 
 const STATUSES: CampaignStatus[] = ["draft", "planned", "active", "completed", "cancelled"];
-const OBJECTIVES: CampaignObjective[] = ["awareness", "traffic", "conversions", "launch"];
 const PART_STATUSES: ParticipationStatus[] = ["shortlisted", "contracted", "completed", "cancelled", "rejected"];
 const FORMATS: ContentFormat[] = ["reel", "short", "video", "story", "post", "stream"];
 const WINDOWS: MeasurementWindow[] = ["7d", "14d", "30d", "final"];
 const ATTRIBUTIONS: AttributionModel[] = ["click_and_view", "click_through", "view_through"];
 
+type DetailTab = "details" | "creators" | "results";
+
+function toUtcIso(localValue: string): string | null {
+  const trimmed = localValue.trim();
+  if (!trimmed) return null;
+  const hasSeconds = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$/.test(trimmed);
+  const hasMinutes = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(trimmed);
+  if (!hasMinutes && !hasSeconds) return null;
+  const parsed = new Date(hasSeconds ? `${trimmed}Z` : `${trimmed}:00Z`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+function defaultMeasuredAtForCampaign(campaign: Campaign | null): string {
+  const nowUtc = new Date().toISOString().slice(0, 16);
+  if (!campaign) return nowUtc;
+  const startUtc = `${campaign.start_date}T00:00`;
+  return nowUtc < startUtc ? startUtc : nowUtc;
+}
+
 export function CampaignPerformance() {
   const searchParams = useSearchParams();
   const initialCampaignId = searchParams.get("campaign_id") ?? "";
+  const { setActiveCampaignId } = useWorkflow();
 
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [brands, setBrands] = useState<Brand[]>([]);
@@ -81,11 +100,12 @@ export function CampaignPerformance() {
 
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<CampaignStatus | "">("");
-  const [objectiveFilter, setObjectiveFilter] = useState<CampaignObjective | "">("");
   const [offset, setOffset] = useState(0);
-  const limit = 25;
+  const limit = 20;
 
+  // Only open campaign details when user clicks a row or navigates with ?campaign_id=...
   const [selectedId, setSelectedId] = useState(initialCampaignId);
+  const [activeTab, setActiveTab] = useState<DetailTab>("details");
   const selectedCampaign = useMemo(
     () => campaigns.find((c) => c.id === selectedId) ?? null,
     [campaigns, selectedId],
@@ -93,15 +113,37 @@ export function CampaignPerformance() {
 
   // Selected campaign detail data
   const [participations, setParticipations] = useState<CampaignParticipation[]>([]);
-  const [totalParticipations, setTotalParticipations] = useState(0);
   const [results, setResults] = useState<CampaignResult[]>([]);
-  const [totalResults, setTotalResults] = useState(0);
   const [creatorCatalog, setCreatorCatalog] = useState<CreatorDetail[]>([]);
-  const [totalCreatorCatalog, setTotalCreatorCatalog] = useState(0);
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [actionErrorTitle, setActionErrorTitle] = useState<string>("Action failed");
+  const [feedbackSeq, setFeedbackSeq] = useState(0);
+  const notificationRef = useRef<HTMLDivElement | null>(null);
+
+  // Collapsible forms inside tabs (closed by default)
+  const [showAssignForm, setShowAssignForm] = useState(false);
+  const [showResultForm, setShowResultForm] = useState(false);
+
+  const notifySuccess = useCallback((message: string) => {
+    setActionError(null);
+    setActionNotice(message);
+    setFeedbackSeq((seq) => seq + 1);
+  }, []);
+
+  const notifyError = useCallback((message: string, title = "Action failed") => {
+    setActionNotice(null);
+    setActionErrorTitle(title);
+    setActionError(message);
+    setFeedbackSeq((seq) => seq + 1);
+  }, []);
+
+  useEffect(() => {
+    if (feedbackSeq === 0 || !notificationRef.current) return;
+    notificationRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [feedbackSeq]);
 
   // Edit campaign form
   const [editStatus, setEditStatus] = useState<CampaignStatus>("draft");
@@ -143,7 +185,6 @@ export function CampaignPerformance() {
         listCampaigns({
           search: search.trim() || undefined,
           status: statusFilter || undefined,
-          objective: objectiveFilter || undefined,
           sort_by: "start_date",
           sort_order: "desc",
           limit,
@@ -154,16 +195,13 @@ export function CampaignPerformance() {
       setCampaigns(campRes.items);
       setTotal(campRes.total);
       setBrands(brandRes.items);
-      setSelectedId((prev) => {
-        if (prev && campRes.items.some((c) => c.id === prev)) return prev;
-        return campRes.items[0]?.id ?? "";
-      });
+      setSelectedId((prev) => (prev && campRes.items.some((c) => c.id === prev) ? prev : ""));
     } catch (err) {
       setListError(getErrorMessage(err));
     } finally {
       setLoadingList(false);
     }
-  }, [search, statusFilter, objectiveFilter, offset]);
+  }, [search, statusFilter, offset]);
 
   useEffect(() => {
     void loadCampaigns();
@@ -176,6 +214,12 @@ export function CampaignPerformance() {
     setEditBudget(campaign.budget_usd);
     setEditRiskCeiling(campaign.risk_ceiling);
     setEditNotes(campaign.notes ?? "");
+    setResMeasuredAt((prev) => {
+      const prevIso = toUtcIso(prev);
+      const startIso = `${campaign.start_date}T00:00:00.000Z`;
+      if (prevIso && prevIso >= startIso) return prev;
+      return defaultMeasuredAtForCampaign(campaign);
+    });
     try {
       const [partRes, resRes, creatorsPage] = await Promise.all([
         listCampaignParticipations(campaign.id, { limit: 100 }),
@@ -183,10 +227,7 @@ export function CampaignPerformance() {
         listCreators({ is_active: true, limit: 50 }),
       ]);
       setParticipations(partRes.items);
-      setTotalParticipations(partRes.total);
       setResults(resRes.items);
-      setTotalResults(resRes.total);
-      setTotalCreatorCatalog(creatorsPage.total);
       setResPartId((prev) =>
         prev && partRes.items.some((p) => p.id === prev) ? prev : partRes.items[0]?.id ?? "",
       );
@@ -252,15 +293,29 @@ export function CampaignPerformance() {
     return results.reduce(
       (acc, r) => ({
         impressions: acc.impressions + r.impressions,
-        reach: acc.reach + r.reach,
         engagements: acc.engagements + r.engagements,
-        clicks: acc.clicks + r.clicks,
         conversions: acc.conversions + r.conversions,
         revenue: acc.revenue + toNumber(r.attributed_revenue_usd),
       }),
-      { impressions: 0, reach: 0, engagements: 0, clicks: 0, conversions: 0, revenue: 0 },
+      { impressions: 0, engagements: 0, conversions: 0, revenue: 0 },
     );
   }, [results]);
+
+  function openCampaign(id: string) {
+    setSelectedId(id);
+    setActiveCampaignId(id);
+    setActiveTab("details");
+    setShowAssignForm(false);
+    setShowResultForm(false);
+    setActionNotice(null);
+    setActionError(null);
+  }
+
+  function closeCampaign() {
+    setSelectedId("");
+    setActionNotice(null);
+    setActionError(null);
+  }
 
   async function handleUpdateCampaign(e: FormEvent) {
     e.preventDefault();
@@ -269,12 +324,12 @@ export function CampaignPerformance() {
     setActionNotice(null);
     const parsedBudget = Number.parseFloat(editBudget.trim());
     if (!Number.isFinite(parsedBudget) || parsedBudget <= 0) {
-      setActionError("Campaign budget must be a positive USD amount.");
+      notifyError("Campaign budget must be a positive USD amount.", "Invalid campaign update");
       return;
     }
     const parsedRiskCeiling = Number.parseFloat(editRiskCeiling.trim());
     if (!Number.isFinite(parsedRiskCeiling) || parsedRiskCeiling < 0 || parsedRiskCeiling > 1) {
-      setActionError("Risk ceiling must be between 0 and 1 (inclusive).");
+      notifyError("Risk ceiling must be between 0 and 1 (inclusive).", "Invalid campaign update");
       return;
     }
     setSavingCampaign(true);
@@ -286,9 +341,9 @@ export function CampaignPerformance() {
         notes: editNotes.trim() || null,
       });
       setCampaigns((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
-      setActionNotice("Campaign updated successfully.");
+      notifySuccess("Campaign updated.");
     } catch (err) {
-      setActionError(getErrorMessage(err));
+      notifyError(getErrorMessage(err), "Could not update campaign");
     } finally {
       setSavingCampaign(false);
     }
@@ -296,18 +351,18 @@ export function CampaignPerformance() {
 
   async function handleDeleteCampaign() {
     if (!selectedCampaign) return;
-    if (!window.confirm(`Delete campaign "${selectedCampaign.name}"? Only empty draft/planned campaigns can be deleted.`)) {
+    if (!window.confirm(`Delete campaign "${selectedCampaign.name}"? Only empty draft or planned campaigns can be deleted.`)) {
       return;
     }
     setActionError(null);
     setActionNotice(null);
     try {
       await deleteCampaign(selectedCampaign.id);
-      setActionNotice(`Deleted campaign "${selectedCampaign.name}".`);
+      notifySuccess(`Deleted campaign "${selectedCampaign.name}".`);
       setSelectedId("");
       await loadCampaigns();
     } catch (err) {
-      setActionError(getErrorMessage(err));
+      notifyError(getErrorMessage(err), "Could not delete campaign");
     }
   }
 
@@ -327,10 +382,11 @@ export function CampaignPerformance() {
         content_format: newFormat,
         is_exclusive: newExclusive,
       });
-      setActionNotice("Creator added to campaign.");
+      setShowAssignForm(false);
+      notifySuccess("Creator assigned to campaign.");
       await loadDetail(selectedCampaign);
     } catch (err) {
-      setActionError(getErrorMessage(err));
+      notifyError(getErrorMessage(err), "Could not add creator to campaign");
     } finally {
       setAddingPart(false);
     }
@@ -342,10 +398,10 @@ export function CampaignPerformance() {
     setActionNotice(null);
     try {
       await updateCampaignParticipation(partId, { status });
-      setActionNotice("Participation status updated.");
+      notifySuccess("Participation status updated.");
       await loadDetail(selectedCampaign);
     } catch (err) {
-      setActionError(getErrorMessage(err));
+      notifyError(getErrorMessage(err), "Could not update participation status");
     }
   }
 
@@ -355,10 +411,10 @@ export function CampaignPerformance() {
     setActionNotice(null);
     try {
       await deleteCampaignParticipation(partId);
-      setActionNotice("Participation removed.");
+      notifySuccess("Creator removed from campaign.");
       await loadDetail(selectedCampaign);
     } catch (err) {
-      setActionError(getErrorMessage(err));
+      notifyError(getErrorMessage(err), "Could not remove participation");
     }
   }
 
@@ -367,29 +423,73 @@ export function CampaignPerformance() {
     if (!selectedCampaign || !resPartId) return;
     setActionError(null);
     setActionNotice(null);
+
+    const measuredIso = toUtcIso(resMeasuredAt);
+    if (!measuredIso) {
+      notifyError("Enter a valid UTC date and time (YYYY-MM-DDTHH:MM).", "Invalid result timestamp");
+      return;
+    }
+    const campaignStartIso = `${selectedCampaign.start_date}T00:00:00.000Z`;
+    if (measuredIso < campaignStartIso) {
+      notifyError(
+        `Measured At (UTC) cannot be earlier than campaign start date (${selectedCampaign.start_date} 00:00 UTC).`,
+        "Invalid result timestamp",
+      );
+      return;
+    }
+
+    const impressions = Number.parseInt(resImpressions, 10);
+    const reach = Number.parseInt(resReach, 10);
+    const engagements = Number.parseInt(resEngagements, 10);
+    const clicks = Number.parseInt(resClicks, 10);
+    const ct = resAttribution === "view_through" ? 0 : Number.parseInt(resCtConv, 10) || 0;
+    const vt = resAttribution === "click_through" ? 0 : Number.parseInt(resVtConv, 10) || 0;
+    const revenue = Number.parseFloat(resRevenue);
+
+    if (
+      !Number.isFinite(impressions) || impressions < 0 ||
+      !Number.isFinite(reach) || reach < 0 ||
+      !Number.isFinite(engagements) || engagements < 0 ||
+      !Number.isFinite(clicks) || clicks < 0 ||
+      ct < 0 || vt < 0
+    ) {
+      notifyError("Counts must be non-negative whole numbers.", "Invalid result metrics");
+      return;
+    }
+    if (reach > impressions) {
+      notifyError("Reach cannot exceed impressions.", "Invalid result metrics");
+      return;
+    }
+    if (clicks > impressions) {
+      notifyError("Clicks cannot exceed impressions.", "Invalid result metrics");
+      return;
+    }
+    if (!Number.isFinite(revenue) || revenue < 0) {
+      notifyError("Attributed revenue must be a non-negative USD amount.", "Invalid result metrics");
+      return;
+    }
+
     setAddingResult(true);
     try {
-      const ct = resAttribution === "view_through" ? 0 : Number.parseInt(resCtConv, 10) || 0;
-      const vt = resAttribution === "click_through" ? 0 : Number.parseInt(resVtConv, 10) || 0;
-      const measuredIso = new Date(`${resMeasuredAt}:00Z`).toISOString();
       await createParticipationResult(resPartId, {
         measurement_window: resWindow,
         is_final: resWindow === "final",
         measured_at: measuredIso,
         attribution_model: resAttribution,
-        impressions: Number.parseInt(resImpressions, 10) || 0,
-        reach: Number.parseInt(resReach, 10) || 0,
-        engagements: Number.parseInt(resEngagements, 10) || 0,
-        clicks: Number.parseInt(resClicks, 10) || 0,
+        impressions,
+        reach,
+        engagements,
+        clicks,
         click_through_conversions: ct,
         view_through_conversions: vt,
         conversions: ct + vt,
-        attributed_revenue_usd: Number(resRevenue).toFixed(2),
+        attributed_revenue_usd: revenue.toFixed(2),
       });
-      setActionNotice("Immutable campaign result recorded.");
+      setShowResultForm(false);
+      notifySuccess("Campaign result recorded.");
       await loadDetail(selectedCampaign);
     } catch (err) {
-      setActionError(getErrorMessage(err));
+      notifyError(getErrorMessage(err), "Could not record result");
     } finally {
       setAddingResult(false);
     }
@@ -402,259 +502,275 @@ export function CampaignPerformance() {
       cell: (c) => (
         <button
           type="button"
-          className="text-link"
-          style={{ textAlign: "left", color: c.id === selectedId ? "var(--teal)" : "var(--text)" }}
-          onClick={() => setSelectedId(c.id)}
+          className="text-link campaign-action-link"
+          onClick={() => openCampaign(c.id)}
         >
           <div>
             <strong>{c.name}</strong>
-            <div className="table-muted">{brandName.get(c.brand_id) ?? c.external_key}</div>
+            <div className="table-muted">{brandName.get(c.brand_id) ?? c.target_category}</div>
           </div>
         </button>
       ),
     },
-    { key: "objective", header: "Objective", cell: (c) => <span className="table-muted">{c.objective}</span> },
+    {
+      key: "window",
+      header: "Dates",
+      cell: (c) => (
+        <span className="table-muted">
+          {formatDateShort(c.start_date)} – {formatDateShort(c.end_date)}
+        </span>
+      ),
+    },
     { key: "budget", header: "Budget", cell: (c) => <strong>{formatUsd(c.budget_usd)}</strong> },
-    { key: "risk", header: "Risk Max", cell: (c) => `${Math.round(toNumber(c.risk_ceiling) * 100)}%` },
     { key: "status", header: "Status", cell: (c) => <StatusBadge status={campaignStatusTone(c.status)} label={c.status} /> },
-    { key: "source", header: "Source", cell: (c) => <ProvenanceTag isSynthetic={c.is_synthetic} dataSource={c.data_source} /> },
+    {
+      key: "open",
+      header: "",
+      cell: (c) => (
+        <button
+          type="button"
+          className="text-link campaign-action-link"
+          onClick={() => openCampaign(c.id)}
+          title={`Open details and manage ${c.name}`}
+          aria-label={`Open details and manage ${c.name}`}
+        >
+          Open <ArrowRight size={13} />
+        </button>
+      ),
+    },
   ];
 
   const resultMaxImp = Math.max(...results.map((r) => r.impressions), 1);
 
-  return (
-    <main className="dashboard-content">
-      <MotionReveal className="campaign-header-reveal">
-      <PageHeader
-        eyebrow="CAMPAIGN MANAGEMENT & PERFORMANCE"
-        title="Campaigns & Results"
-        description="Filter, edit, assign creators, record immutable campaign results, and launch ML risk, optimization, or LangGraph workflows."
-        action={
-          <>
-            <button type="button" className="secondary-button" onClick={() => void loadCampaigns()}>
-              <RefreshCw size={14} /> Refresh
-            </button>
-            <Link className="primary-button" href="/campaigns/new">
-              <Plus size={15} /> New Campaign
-            </Link>
-          </>
-        }
-      />
-      </MotionReveal>
-
-      <div className="filter-panel">
-        <div className="search-bar">
-          <Search size={15} />
-          <input
-            value={search}
-            onChange={(e) => {
-              setOffset(0);
-              setSearch(e.target.value);
-            }}
-            placeholder="Search campaign name or key…"
-            aria-label="Search campaigns"
-          />
+  // Campaign Detail View (shown only when a campaign is selected)
+  if (selectedCampaign) {
+    return (
+      <main className="dashboard-content">
+        <div className="sw-back-row">
+          <button type="button" className="text-link campaign-action-link" onClick={closeCampaign}>
+            <ArrowLeft size={14} /> Back to campaigns
+          </button>
         </div>
-        <label className="filter-control">
-          Status
-          <select
-            value={statusFilter}
-            onChange={(e) => {
-              setOffset(0);
-              setStatusFilter(e.target.value as CampaignStatus | "");
-            }}
-          >
-            <option value="">All statuses</option>
-            {STATUSES.map((st) => (
-              <option key={st} value={st}>
-                {st}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="filter-control">
-          Objective
-          <select
-            value={objectiveFilter}
-            onChange={(e) => {
-              setOffset(0);
-              setObjectiveFilter(e.target.value as CampaignObjective | "");
-            }}
-          >
-            <option value="">All objectives</option>
-            {OBJECTIVES.map((obj) => (
-              <option key={obj} value={obj}>
-                {obj}
-              </option>
-            ))}
-          </select>
-        </label>
-      </div>
 
-      {listError && <ErrorState title="Could not load campaigns" message={listError} onRetry={() => void loadCampaigns()} />}
+        <div ref={notificationRef} className="notification-anchor">
+          {actionNotice && (
+            <div className="banner-success" role="status">
+              <CheckCircle2 size={16} />
+              <span>{actionNotice}</span>
+            </div>
+          )}
+          {actionError && <ErrorState title={actionErrorTitle} message={actionError} />}
+          {detailError && <ErrorState title="Could not load campaign" message={detailError} />}
+        </div>
 
-      <div className="section-stack">
-        <section className="panel">
+        <section className="panel sw-detail-header">
           <div className="card-heading">
             <div>
-              <h2>Campaign Catalog ({total})</h2>
-              <p>Select a campaign row to manage details, participations, and observed results.</p>
+              <div className="prov-row sw-mb-2">
+                <StatusBadge status={campaignStatusTone(selectedCampaign.status)} label={selectedCampaign.status} />
+                {selectedCampaign.is_synthetic && (
+                  <ProvenanceTag isSynthetic={selectedCampaign.is_synthetic} dataSource={selectedCampaign.data_source} />
+                )}
+              </div>
+              <h1 className="sw-detail-title">{selectedCampaign.name}</h1>
+              <p>
+                {brandName.get(selectedCampaign.brand_id) ?? selectedCampaign.target_category} · {formatUsd(selectedCampaign.budget_usd)} ·{" "}
+                {formatDateShort(selectedCampaign.start_date)} – {formatDateShort(selectedCampaign.end_date)}
+              </p>
+            </div>
+            <div className="sw-action-group">
+              <Link className="secondary-button btn-sm" href={`/ai-studio/trend-scout?campaign_id=${selectedCampaign.id}`}>
+                <Sparkles size={13} /> Trend Scout
+              </Link>
+              <Link className="secondary-button btn-sm" href={`/ai-studio/campaign-auditor?campaign_id=${selectedCampaign.id}`}>
+                <ShieldCheck size={13} /> Audit Risk
+              </Link>
+              <Link className="primary-button btn-sm" href={`/ai-studio/budget-optimization?campaign_id=${selectedCampaign.id}`}>
+                <CreditCard size={13} /> Optimize
+              </Link>
+              <button type="button" className="danger-button btn-sm" onClick={() => void handleDeleteCampaign()}>
+                <Trash2 size={13} /> Delete
+              </button>
             </div>
           </div>
-          {loadingList ? (
-            <LoadingState label="Loading campaigns" rows={3} />
-          ) : (
-            <>
-              <DataTable
-                columns={campaignColumns}
-                rows={campaigns}
-                getRowKey={(c) => c.id}
-                emptyTitle="No matching campaigns"
-                emptyDescription="Adjust filters or create a new campaign."
-              />
-              {total > limit && (
-                <div className="pagination-bar">
-                  <span>
-                    Showing {offset + 1}–{Math.min(offset + campaigns.length, total)} of {total}
-                  </span>
-                  <div style={{ display: "flex", gap: 8 }}>
-                    <button
-                      type="button"
-                      className="secondary-button btn-sm"
-                      disabled={offset === 0}
-                      onClick={() => setOffset(Math.max(0, offset - limit))}
-                    >
-                      Previous
-                    </button>
-                    <button
-                      type="button"
-                      className="secondary-button btn-sm"
-                      disabled={offset + limit >= total}
-                      onClick={() => setOffset(offset + limit)}
-                    >
-                      Next
-                    </button>
-                  </div>
-                </div>
-              )}
-            </>
-          )}
+
+          <div className="sw-tabs" role="tablist" aria-label="Campaign sections">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "details"}
+              className={`sw-tab${activeTab === "details" ? " active" : ""}`}
+              onClick={() => setActiveTab("details")}
+            >
+              Details
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "creators"}
+              className={`sw-tab${activeTab === "creators" ? " active" : ""}`}
+              onClick={() => setActiveTab("creators")}
+            >
+              Creators ({participations.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeTab === "results"}
+              className={`sw-tab${activeTab === "results" ? " active" : ""}`}
+              onClick={() => setActiveTab("results")}
+            >
+              Results ({results.length})
+            </button>
+          </div>
         </section>
 
-        {selectedCampaign && (
-          <div className="section-stack">
-            {actionNotice && (
-              <div className="banner-success" role="status">
-                <CheckCircle2 size={16} />
-                <span>{actionNotice}</span>
-              </div>
-            )}
-            {actionError && <ErrorState title="Action failed" message={actionError} />}
-            {detailError && <ErrorState title="Could not load campaign detail" message={detailError} />}
-
-            <section className="panel">
-              <div className="card-heading">
-                <div>
-                  <div className="prov-row" style={{ marginBottom: 6 }}>
-                    <StatusBadge status={campaignStatusTone(selectedCampaign.status)} label={selectedCampaign.status} />
-                    <ProvenanceTag isSynthetic={selectedCampaign.is_synthetic} dataSource={selectedCampaign.data_source} />
-                  </div>
-                  <h2>{selectedCampaign.name}</h2>
-                  <p>
-                    {selectedCampaign.external_key} · {selectedCampaign.target_category} · {selectedCampaign.target_region} ·{" "}
-                    {formatDateShort(selectedCampaign.start_date)} – {formatDateShort(selectedCampaign.end_date)}
-                  </p>
+        {detailLoading ? (
+          <LoadingState label="Loading campaign details" rows={3} />
+        ) : (
+          <div className="section-stack sw-mt-4">
+            {activeTab === "details" && (
+              <>
+                <div className="stats-grid sw-stats-3">
+                  <StatCard title="Impressions" value={formatCompact(resultTotals.impressions)} change={`${results.length} logged`} note="total recorded" icon={BarChart3} tone="blue" />
+                  <StatCard title="Engagements" value={formatCompact(resultTotals.engagements)} change={resultTotals.impressions > 0 ? `${((resultTotals.engagements / resultTotals.impressions) * 100).toFixed(2)}%` : "—"} note="engagement rate" icon={Sparkles} tone="mint" />
+                  <StatCard title="Attributed revenue" value={formatUsd(resultTotals.revenue)} change={formatCount(resultTotals.conversions)} note="conversions" icon={CreditCard} tone="indigo" />
                 </div>
-                <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
-                  <Link className="secondary-button btn-sm" href={`/risk-analysis?campaign_id=${selectedCampaign.id}`}>
-                    <ShieldCheck size={13} /> Risk &amp; ML
-                  </Link>
-                  <Link className="secondary-button btn-sm" href={`/budget-optimization?campaign_id=${selectedCampaign.id}`}>
-                    <CreditCard size={13} /> Optimize
-                  </Link>
-                  <Link className="primary-button btn-sm" href={`/ai-recommendations?campaign_id=${selectedCampaign.id}`}>
-                    <Sparkles size={13} /> AI Agent
-                  </Link>
-                  <button type="button" className="danger-button btn-sm" onClick={() => void handleDeleteCampaign()}>
-                    <Trash2 size={13} /> Delete
-                  </button>
-                </div>
-              </div>
 
-              <form onSubmit={(e) => void handleUpdateCampaign(e)} style={{ marginTop: 14 }}>
-                <div className="form-grid-3">
-                  <label className="form-field">
-                    Status
-                    <select value={editStatus} onChange={(e) => setEditStatus(e.target.value as CampaignStatus)}>
-                      {STATUSES.map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="form-field">
-                    Budget (USD)
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="1"
-                      value={editBudget}
-                      onChange={(e) => setEditBudget(e.target.value)}
-                    />
-                  </label>
-                  <label className="form-field">
-                    Risk Ceiling (0–1)
-                    <input
-                      type="number"
-                      step="0.01"
-                      min="0"
-                      max="1"
-                      value={editRiskCeiling}
-                      onChange={(e) => setEditRiskCeiling(e.target.value)}
-                    />
-                  </label>
-                  <label className="form-field form-wide">
-                    Notes
-                    <input value={editNotes} onChange={(e) => setEditNotes(e.target.value)} />
-                  </label>
-                </div>
-                <div className="form-actions">
-                  <span className="table-muted">PATCH /api/v1/campaigns/{selectedCampaign.id}</span>
-                  <button type="submit" className="secondary-button btn-sm" disabled={savingCampaign}>
-                    {savingCampaign ? "Saving…" : "Update Campaign"}
-                  </button>
-                </div>
-              </form>
-            </section>
-
-            <div className="stats-grid">
-              <StatCard title="Impressions" value={formatCompact(resultTotals.impressions)} change={`${results.length} rows`} note="observed results" icon={BarChart3} tone="blue" />
-              <StatCard title="Engagements" value={formatCompact(resultTotals.engagements)} change={resultTotals.impressions > 0 ? `${((resultTotals.engagements / resultTotals.impressions) * 100).toFixed(2)}%` : "—"} note="engagement rate" icon={Sparkles} tone="mint" />
-              <StatCard title="Conversions" value={formatCount(resultTotals.conversions)} change={`${formatCount(resultTotals.clicks)} clicks`} note="cumulative" icon={Users} tone="purple" />
-              <StatCard title="Attributed Revenue" value={formatUsd(resultTotals.revenue)} change={formatUsd(selectedCampaign.budget_usd)} note="vs. campaign budget" icon={CreditCard} tone="indigo" />
-            </div>
-
-            {detailLoading ? (
-              <LoadingState label="Loading participations and results" rows={3} />
-            ) : (
-              <div className="split-grid">
-                <section className="panel">
+                <form className="panel" onSubmit={(e) => void handleUpdateCampaign(e)}>
                   <div className="card-heading">
                     <div>
-                      <h2>Participations ({participations.length}{totalParticipations > participations.length ? ` of ${totalParticipations}` : ""})</h2>
-                      <p>Assign active creators &amp; optional pre-campaign baseline snapshots.</p>
+                      <h2>Campaign settings</h2>
+                      <p>{selectedCampaign.target_category} · {selectedCampaign.target_region}</p>
                     </div>
                   </div>
-                  {(participations.length < totalParticipations || creatorCatalog.length < totalCreatorCatalog || results.length < totalResults) && (
-                    <div className="banner-info" style={{ marginTop: 8, marginBottom: 8 }}>
-                      <span>
-                        Loaded {participations.length}/{totalParticipations} participations, {results.length}/{totalResults} results, and {creatorCatalog.length}/{totalCreatorCatalog} active creators.
-                      </span>
+                  <div className="form-grid-3 sw-mt-4">
+                    <label className="form-field">
+                      Status
+                      <select value={editStatus} onChange={(e) => setEditStatus(e.target.value as CampaignStatus)}>
+                        {STATUSES.map((st) => (
+                          <option key={st} value={st}>{st}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label className="form-field">
+                      Budget (USD)
+                      <input type="number" step="0.01" min="1" value={editBudget} onChange={(e) => setEditBudget(e.target.value)} />
+                    </label>
+                    <label className="form-field">
+                      Risk ceiling (0–1)
+                      <input type="number" step="0.01" min="0" max="1" value={editRiskCeiling} onChange={(e) => setEditRiskCeiling(e.target.value)} />
+                    </label>
+                    <label className="form-field form-wide">
+                      Notes
+                      <input value={editNotes} onChange={(e) => setEditNotes(e.target.value)} placeholder="Brief or deliverable notes" />
+                    </label>
+                  </div>
+                  <div className="form-actions">
+                    <span className="table-muted">Changes save directly to this campaign.</span>
+                    <button type="submit" className="primary-button btn-sm" disabled={savingCampaign}>
+                      {savingCampaign ? "Saving…" : "Save changes"}
+                    </button>
+                  </div>
+                </form>
+              </>
+            )}
+
+            {activeTab === "creators" && (
+              <section className="panel">
+                <div className="card-heading">
+                  <div>
+                    <h2>Assigned creators ({participations.length})</h2>
+                    <p>Manage creators participating in this campaign.</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="primary-button btn-sm"
+                    onClick={() => setShowAssignForm((v) => !v)}
+                  >
+                    <Plus size={13} /> {showAssignForm ? "Cancel" : "Assign creator"}
+                  </button>
+                </div>
+
+                {showAssignForm && (
+                  <form className="sw-inline-panel sw-mt-4" onSubmit={(e) => void handleAddParticipation(e)}>
+                    <div className="form-grid">
+                      <label className="form-field">
+                        Creator
+                        <select
+                          value={newCreatorId}
+                          onChange={(e) => {
+                            const id = e.target.value;
+                            setNewCreatorId(id);
+                            const found = creatorCatalog.find((c) => c.id === id);
+                            setNewProfileId(found?.profiles.find((p) => p.is_active)?.id ?? "");
+                          }}
+                          required
+                        >
+                          <option value="">Select creator…</option>
+                          {creatorCatalog.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.display_name} ({c.primary_category})
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="form-field">
+                        Platform profile
+                        <select value={newProfileId} onChange={(e) => setNewProfileId(e.target.value)} required>
+                          <option value="">Select profile…</option>
+                          {(selectedCreatorForAdd?.profiles ?? [])
+                            .filter((p) => p.is_active)
+                            .map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {p.platform} / @{p.handle} ({formatUsd(p.estimated_fee_usd)})
+                              </option>
+                            ))}
+                        </select>
+                      </label>
+                      <label className="form-field">
+                        Agreed fee (USD)
+                        <input type="number" step="0.01" min="1" value={newFee} onChange={(e) => setNewFee(e.target.value)} required />
+                      </label>
+                      <label className="form-field">
+                        Deliverables
+                        <input type="number" min="1" value={newDeliverables} onChange={(e) => setNewDeliverables(e.target.value)} required />
+                      </label>
+                      <label className="form-field">
+                        Format
+                        <select value={newFormat} onChange={(e) => setNewFormat(e.target.value as ContentFormat)}>
+                          {FORMATS.map((f) => (
+                            <option key={f} value={f}>{f}</option>
+                          ))}
+                        </select>
+                      </label>
+                      <label className="form-field">
+                        Baseline snapshot (optional)
+                        <select value={newSnapshotId} onChange={(e) => setNewSnapshotId(e.target.value)}>
+                          <option value="">None</option>
+                          {profileSnapshots.map((s) => (
+                            <option key={s.id} value={s.id}>
+                              {s.captured_at.slice(0, 10)} · {formatCompact(s.followers_count)} followers
+                            </option>
+                          ))}
+                        </select>
+                      </label>
                     </div>
-                  )}
+                    <div className="form-actions">
+                      <label className="checkbox-row">
+                        <input type="checkbox" checked={newExclusive} onChange={(e) => setNewExclusive(e.target.checked)} />
+                        Exclusive partnership
+                      </label>
+                      <button type="submit" className="primary-button btn-sm" disabled={addingPart || !newProfileId}>
+                        <Plus size={13} /> {addingPart ? "Adding…" : "Add to campaign"}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                <div className="sw-mt-4">
                   {participations.length === 0 ? (
-                    <EmptyState title="No creators assigned" description="Add an active creator below to build this campaign roster." />
+                    <EmptyState title="No creators assigned" description="Click Assign creator above to add a creator to this campaign." />
                   ) : (
                     <div className="data-table-scroll">
                       <table className="data-table">
@@ -679,14 +795,12 @@ export function CampaignPerformance() {
                               <td>
                                 <select
                                   aria-label="Participation status"
+                                  className="inline-select"
                                   value={p.status}
                                   onChange={(e) => void handleUpdatePartStatus(p.id, e.target.value as ParticipationStatus)}
-                                  style={{ background: "var(--surface-0)", border: "1px solid var(--border-strong)", borderRadius: 5, padding: "4px 6px", fontSize: 11 }}
                                 >
                                   {PART_STATUSES.map((st) => (
-                                    <option key={st} value={st}>
-                                      {st}
-                                    </option>
+                                    <option key={st} value={st}>{st}</option>
                                   ))}
                                 </select>
                               </td>
@@ -706,118 +820,29 @@ export function CampaignPerformance() {
                       </table>
                     </div>
                   )}
+                </div>
+              </section>
+            )}
 
-                  <form onSubmit={(e) => void handleAddParticipation(e)} style={{ marginTop: 16, borderTop: "1px solid var(--border)", paddingTop: 14 }}>
-                    <h3 style={{ margin: "0 0 10px", fontSize: 12.5 }}>Assign Creator</h3>
+            {activeTab === "results" && (
+              <section className="panel">
+                <div className="card-heading">
+                  <div>
+                    <h2>Results &amp; performance ({results.length})</h2>
+                    <p>Record and review immutable campaign performance results.</p>
+                  </div>
+                  <button
+                    type="button"
+                    className="primary-button btn-sm"
+                    onClick={() => setShowResultForm((v) => !v)}
+                  >
+                    <Plus size={13} /> {showResultForm ? "Cancel" : "Record result"}
+                  </button>
+                </div>
+
+                {showResultForm && (
+                  <form className="sw-inline-panel sw-mt-4" onSubmit={(e) => void handleAddResult(e)}>
                     <div className="form-grid">
-                      <label className="form-field">
-                        Creator
-                        <select
-                          value={newCreatorId}
-                          onChange={(e) => {
-                            const id = e.target.value;
-                            setNewCreatorId(id);
-                            const found = creatorCatalog.find((c) => c.id === id);
-                            setNewProfileId(found?.profiles.find((p) => p.is_active)?.id ?? "");
-                          }}
-                          required
-                        >
-                          <option value="">Select creator…</option>
-                          {creatorCatalog.map((c) => (
-                            <option key={c.id} value={c.id}>
-                              {c.display_name} ({c.primary_category})
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="form-field">
-                        Platform Profile
-                        <select value={newProfileId} onChange={(e) => setNewProfileId(e.target.value)} required>
-                          <option value="">Select profile…</option>
-                          {(selectedCreatorForAdd?.profiles ?? [])
-                            .filter((p) => p.is_active)
-                            .map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.platform} / @{p.handle} ({formatUsd(p.estimated_fee_usd)})
-                              </option>
-                            ))}
-                        </select>
-                      </label>
-                      <label className="form-field">
-                        Baseline Snapshot (optional)
-                        <select value={newSnapshotId} onChange={(e) => setNewSnapshotId(e.target.value)}>
-                          <option value="">None</option>
-                          {profileSnapshots.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.captured_at.slice(0, 10)} · {formatCompact(s.followers_count)} flw
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                      <label className="form-field">
-                        Agreed Fee (USD)
-                        <input type="number" step="0.01" min="1" value={newFee} onChange={(e) => setNewFee(e.target.value)} required />
-                      </label>
-                      <label className="form-field">
-                        Deliverables
-                        <input type="number" min="1" value={newDeliverables} onChange={(e) => setNewDeliverables(e.target.value)} required />
-                      </label>
-                      <label className="form-field">
-                        Content Format
-                        <select value={newFormat} onChange={(e) => setNewFormat(e.target.value as ContentFormat)}>
-                          {FORMATS.map((f) => (
-                            <option key={f} value={f}>
-                              {f}
-                            </option>
-                          ))}
-                        </select>
-                      </label>
-                    </div>
-                    <div className="form-actions">
-                      <label className="checkbox-row">
-                        <input type="checkbox" checked={newExclusive} onChange={(e) => setNewExclusive(e.target.checked)} />
-                        Exclusive partnership
-                      </label>
-                      <button type="submit" className="primary-button btn-sm" disabled={addingPart || !newProfileId}>
-                        <Plus size={13} /> {addingPart ? "Adding…" : "Add to Campaign"}
-                      </button>
-                    </div>
-                  </form>
-                </section>
-
-                <div className="section-stack">
-                  <ChartCard title="Observed impressions by window" description="Immutable records from GET /campaigns/{id}/results">
-                    {results.length === 0 ? (
-                      <EmptyState title="No results recorded yet" description="Append an immutable outcome record below once performance data arrives." />
-                    ) : (
-                      <svg viewBox="0 0 460 170" className="svg-chart" role="img" aria-label="Campaign results impressions bar chart">
-                        {results.slice(0, 8).map((r, i) => {
-                          const x = 18 + i * 54;
-                          const h = Math.max(6, (r.impressions / resultMaxImp) * 110);
-                          return (
-                            <g key={r.id}>
-                              <rect x={x} y={132 - h} width="34" height={h} rx="4" fill={r.is_final ? "#8b5cf6" : "#14b8a6"} />
-                              <text x={x + 17} y={126 - h} textAnchor="middle" className="bar-value">
-                                {formatCompact(r.impressions)}
-                              </text>
-                              <text x={x + 17} y="150" textAnchor="middle" className="bar-label">
-                                {r.measurement_window}
-                              </text>
-                            </g>
-                          );
-                        })}
-                      </svg>
-                    )}
-                  </ChartCard>
-
-                  <form className="panel" onSubmit={(e) => void handleAddResult(e)}>
-                    <div className="card-heading">
-                      <div>
-                        <h2>Append Immutable Result</h2>
-                        <p>POST /api/v1/campaign-participations/&#123;id&#125;/results (UTC normalized)</p>
-                      </div>
-                    </div>
-                    <div className="form-grid" style={{ marginTop: 12 }}>
                       <label className="form-field form-wide">
                         Participation
                         <select value={resPartId} onChange={(e) => setResPartId(e.target.value)} required>
@@ -833,28 +858,31 @@ export function CampaignPerformance() {
                         Window
                         <select value={resWindow} onChange={(e) => setResWindow(e.target.value as MeasurementWindow)}>
                           {WINDOWS.map((w) => (
-                            <option key={w} value={w}>
-                              {w} {w === "final" ? "(final)" : "(interim)"}
-                            </option>
+                            <option key={w} value={w}>{w} {w === "final" ? "(final)" : "(interim)"}</option>
                           ))}
                         </select>
                       </label>
                       <label className="form-field">
                         Measured At (UTC)
-                        <input type="datetime-local" value={resMeasuredAt} onChange={(e) => setResMeasuredAt(e.target.value)} required />
+                        <input
+                          type="datetime-local"
+                          min={`${selectedCampaign.start_date}T00:00`}
+                          value={resMeasuredAt}
+                          onChange={(e) => setResMeasuredAt(e.target.value)}
+                          required
+                        />
+                        <span className="table-muted">On or after {selectedCampaign.start_date} 00:00 UTC</span>
                       </label>
                       <label className="form-field">
-                        Attribution Model
+                        Attribution model
                         <select value={resAttribution} onChange={(e) => setResAttribution(e.target.value as AttributionModel)}>
                           {ATTRIBUTIONS.map((a) => (
-                            <option key={a} value={a}>
-                              {a}
-                            </option>
+                            <option key={a} value={a}>{a}</option>
                           ))}
                         </select>
                       </label>
                       <label className="form-field">
-                        Attributed Revenue (USD)
+                        Attributed revenue (USD)
                         <input type="number" step="0.01" min="0" value={resRevenue} onChange={(e) => setResRevenue(e.target.value)} required />
                       </label>
                       <label className="form-field">
@@ -874,27 +902,191 @@ export function CampaignPerformance() {
                         <input type="number" min="0" value={resClicks} onChange={(e) => setResClicks(e.target.value)} required />
                       </label>
                       <label className="form-field">
-                        Click-Through Conv.
+                        Click-through conv.
                         <input type="number" min="0" value={resCtConv} onChange={(e) => setResCtConv(e.target.value)} disabled={resAttribution === "view_through"} />
                       </label>
                       <label className="form-field">
-                        View-Through Conv.
+                        View-through conv.
                         <input type="number" min="0" value={resVtConv} onChange={(e) => setResVtConv(e.target.value)} disabled={resAttribution === "click_through"} />
                       </label>
                     </div>
                     <div className="form-actions">
-                      <span className="table-muted">Results are immutable once saved (no edit/delete).</span>
-                      <button type="submit" className="primary-button btn-sm" disabled={addingResult || !resPartId}>
+                      <span className="table-muted">
+                        {participations.length === 0
+                          ? "Assign a creator participation first."
+                          : "Results cannot be edited or deleted once saved."}
+                      </span>
+                      <button
+                        type="submit"
+                        className="primary-button btn-sm"
+                        disabled={addingResult || participations.length === 0 || !resPartId}
+                      >
                         <Plus size={13} /> {addingResult ? "Recording…" : "Record Result"}
                       </button>
                     </div>
                   </form>
+                )}
+
+                <div className="sw-mt-4">
+                  {results.length === 0 ? (
+                    <EmptyState
+                      title="No results recorded yet"
+                      description={
+                        participations.length === 0
+                          ? "Assign a creator participation first, then record results."
+                          : "Click Record result above when performance data arrives."
+                      }
+                    />
+                  ) : (
+                    <div className="section-stack">
+                      <ChartCard title="Impressions by window" description="Observed results for this campaign">
+                        <svg viewBox="0 0 460 165" className="svg-chart" role="img" aria-label="Campaign results impressions bar chart">
+                          {results.slice(0, 8).map((r, i) => {
+                            const x = 18 + i * 54;
+                            const h = Math.max(6, (r.impressions / resultMaxImp) * 105);
+                            return (
+                              <g key={r.id}>
+                                <rect x={x} y={128 - h} width="34" height={h} rx="4" fill={r.is_final ? "#173D32" : "#749658"} />
+                                <text x={x + 17} y={122 - h} textAnchor="middle" className="bar-value">
+                                  {formatCompact(r.impressions)}
+                                </text>
+                                <text x={x + 17} y="148" textAnchor="middle" className="bar-label">
+                                  {r.measurement_window}
+                                </text>
+                              </g>
+                            );
+                          })}
+                        </svg>
+                      </ChartCard>
+
+                      <div className="data-table-scroll">
+                        <table className="data-table">
+                          <thead>
+                            <tr>
+                              <th>Window</th>
+                              <th>Measured (UTC)</th>
+                              <th>Impressions</th>
+                              <th>Engagements</th>
+                              <th>Conversions</th>
+                              <th>Revenue</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {results.map((r) => (
+                              <tr key={r.id}>
+                                <td><strong>{r.measurement_window}</strong></td>
+                                <td>{formatDateShort(r.measured_at)}</td>
+                                <td>{formatCompact(r.impressions)}</td>
+                                <td>{formatCompact(r.engagements)}</td>
+                                <td>{formatCount(r.conversions)}</td>
+                                <td>{formatUsd(r.attributed_revenue_usd)}</td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
                 </div>
-              </div>
+              </section>
             )}
           </div>
         )}
+      </main>
+    );
+  }
+
+  // Clean Campaign List View
+  return (
+    <main className="dashboard-content">
+      <PageHeader
+        eyebrow="CAMPAIGNS"
+        title="Campaigns"
+        description="Select a campaign to manage settings, creators, and results."
+        action={
+          <>
+            <button type="button" className="secondary-button" onClick={() => void loadCampaigns()}>
+              <RefreshCw size={14} /> Refresh
+            </button>
+            <Link className="primary-button" href="/campaigns/new">
+              <Plus size={15} /> New Campaign
+            </Link>
+          </>
+        }
+      />
+
+      <div className="filter-panel sw-filter-simple">
+        <div className="search-bar">
+          <Search size={15} />
+          <input
+            value={search}
+            onChange={(e) => {
+              setOffset(0);
+              setSearch(e.target.value);
+            }}
+            placeholder="Search campaigns…"
+            aria-label="Search campaigns"
+          />
+        </div>
+        <label className="filter-control">
+          Status
+          <select
+            value={statusFilter}
+            onChange={(e) => {
+              setOffset(0);
+              setStatusFilter(e.target.value as CampaignStatus | "");
+            }}
+          >
+            <option value="">All statuses</option>
+            {STATUSES.map((st) => (
+              <option key={st} value={st}>{st}</option>
+            ))}
+          </select>
+        </label>
       </div>
+
+      {listError && <ErrorState title="Could not load campaigns" message={listError} onRetry={() => void loadCampaigns()} />}
+
+      <section className="panel sw-mt-4">
+        {loadingList ? (
+          <LoadingState label="Loading campaigns" rows={4} />
+        ) : (
+          <>
+            <DataTable
+              columns={campaignColumns}
+              rows={campaigns}
+              getRowKey={(c) => c.id}
+              emptyTitle="No matching campaigns"
+              emptyDescription="Try clearing your filters or create a new campaign."
+            />
+            {total > limit && (
+              <div className="pagination-bar">
+                <span>
+                  Showing {offset + 1}–{Math.min(offset + campaigns.length, total)} of {total}
+                </span>
+                <div className="sw-action-group">
+                  <button
+                    type="button"
+                    className="secondary-button btn-sm"
+                    disabled={offset === 0}
+                    onClick={() => setOffset(Math.max(0, offset - limit))}
+                  >
+                    Previous
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button btn-sm"
+                    disabled={offset + limit >= total}
+                    onClick={() => setOffset(offset + limit)}
+                  >
+                    Next
+                  </button>
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </section>
     </main>
   );
 }
