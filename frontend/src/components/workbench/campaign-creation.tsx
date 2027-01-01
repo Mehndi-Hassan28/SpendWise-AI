@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
-import { ArrowRight, Building2, CheckCircle2, Plus } from "lucide-react";
+import { ArrowLeft, ArrowRight, Building2, CheckCircle2, ChevronDown, Plus } from "lucide-react";
 import {
   createBrand,
   createCampaign,
@@ -16,6 +16,7 @@ import {
   type Platform,
 } from "@/lib/api";
 import { formatUsd, slugify } from "@/lib/workbench-utils";
+import { useWorkflow } from "@/components/workflow/workflow-context";
 import { ErrorState } from "@/components/ui/error-state";
 import { LoadingState } from "@/components/ui/loading-state";
 import { PageHeader } from "@/components/ui/page-header";
@@ -31,21 +32,35 @@ function todayIso(offsetDays = 0): string {
   return d.toISOString().slice(0, 10);
 }
 
+function makeUniqueSlug(base: string, existingSlugs: Set<string>): string {
+  const cleaned = slugify(base);
+  if (!cleaned) return "";
+  if (!existingSlugs.has(cleaned)) return cleaned;
+  let suffix = 2;
+  while (existingSlugs.has(`${cleaned}-${suffix}`)) {
+    suffix += 1;
+  }
+  return `${cleaned}-${suffix}`;
+}
+
 export function CampaignCreation() {
+  const { setActiveCampaignId } = useWorkflow();
   const [brands, setBrands] = useState<Brand[]>([]);
-  const [totalBrands, setTotalBrands] = useState(0);
   const [loadingBrands, setLoadingBrands] = useState(true);
   const [brandLoadError, setBrandLoadError] = useState<string | null>(null);
 
   const [showBrandForm, setShowBrandForm] = useState(false);
+  const [showAdvanced, setShowAdvanced] = useState(false);
   const [brandName, setBrandName] = useState("");
   const [brandSlug, setBrandSlug] = useState("");
+  const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
   const [brandIndustry, setBrandIndustry] = useState("beauty");
   const [brandRegion, setBrandRegion] = useState("US");
   const [brandSafety, setBrandSafety] = useState<BrandSafetyTier>("standard");
   const [brandBudget, setBrandBudget] = useState("25000.00");
   const [creatingBrand, setCreatingBrand] = useState(false);
   const [brandFormError, setBrandFormError] = useState<string | null>(null);
+  const [suggestedSlug, setSuggestedSlug] = useState<string | null>(null);
 
   const [brandId, setBrandId] = useState("");
   const [externalKey, setExternalKey] = useState(() => `cmp-${Date.now().toString(36)}`);
@@ -64,6 +79,25 @@ export function CampaignCreation() {
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
   const [createdCampaign, setCreatedCampaign] = useState<Campaign | null>(null);
+  const [successSeq, setSuccessSeq] = useState(0);
+  const successRef = useRef<HTMLDivElement | null>(null);
+
+  const existingSlugs = useMemo(
+    () => new Set(brands.map((b) => b.slug.toLowerCase())),
+    [brands],
+  );
+
+  const normalizedSlug = useMemo(() => slugify(brandSlug), [brandSlug]);
+  const isSlugDuplicate = Boolean(normalizedSlug) && existingSlugs.has(normalizedSlug);
+  const autoUniqueSlug = useMemo(
+    () => (normalizedSlug && isSlugDuplicate ? makeUniqueSlug(normalizedSlug, existingSlugs) : null),
+    [normalizedSlug, isSlugDuplicate, existingSlugs],
+  );
+
+  useEffect(() => {
+    if (successSeq === 0 || !successRef.current) return;
+    successRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [successSeq]);
 
   const loadBrands = useCallback(async () => {
     setLoadingBrands(true);
@@ -71,7 +105,6 @@ export function CampaignCreation() {
     try {
       const page = await listBrands({ limit: 100, sort_by: "name", sort_order: "asc" });
       setBrands(page.items);
-      setTotalBrands(page.total);
       if (page.items.length > 0) {
         setBrandId((prev) => prev || page.items[0].id);
       } else {
@@ -91,13 +124,22 @@ export function CampaignCreation() {
   async function handleCreateBrand(e: FormEvent) {
     e.preventDefault();
     setBrandFormError(null);
+    setSuggestedSlug(null);
     if (!brandName.trim()) {
       setBrandFormError("Brand name is required.");
       return;
     }
-    const slug = slugify(brandSlug || brandName);
-    if (!slug) {
-      setBrandFormError("Provide a valid lowercase slug.");
+    const baseSlug = slugify(brandSlug || brandName);
+    if (!baseSlug) {
+      setBrandFormError("Provide a valid lowercase slug using letters, numbers, and hyphens.");
+      return;
+    }
+    if (existingSlugs.has(baseSlug)) {
+      const nextUnique = makeUniqueSlug(baseSlug, existingSlugs);
+      setSuggestedSlug(nextUnique);
+      setBrandFormError(
+        `The slug "${baseSlug}" is already in use by another brand. Choose a different slug (for example "${nextUnique}").`,
+      );
       return;
     }
     let parsedBrandBudget: string | null = null;
@@ -113,20 +155,30 @@ export function CampaignCreation() {
     try {
       const created = await createBrand({
         name: brandName.trim(),
-        slug,
+        slug: baseSlug,
         industry: brandIndustry.trim(),
         primary_region: brandRegion.trim(),
         brand_safety_tier: brandSafety,
         typical_monthly_budget_usd: parsedBrandBudget,
       });
       setBrands((prev) => [...prev, created].sort((a, b) => a.name.localeCompare(b.name)));
-      setTotalBrands((prev) => prev + 1);
       setBrandId(created.id);
       setBrandName("");
       setBrandSlug("");
+      setSlugManuallyEdited(false);
+      setSuggestedSlug(null);
       setShowBrandForm(false);
     } catch (err) {
-      setBrandFormError(getErrorMessage(err));
+      const message = getErrorMessage(err);
+      if (message.toLowerCase().includes("slug")) {
+        const nextUnique = makeUniqueSlug(baseSlug, new Set([...existingSlugs, baseSlug]));
+        setSuggestedSlug(nextUnique);
+        setBrandFormError(
+          `The slug "${baseSlug}" is already in use. Your entered details are preserved — try "${nextUnique}" or edit the slug below.`,
+        );
+      } else {
+        setBrandFormError(message);
+      }
     } finally {
       setCreatingBrand(false);
     }
@@ -142,7 +194,7 @@ export function CampaignCreation() {
       return;
     }
     if (!name.trim() || !externalKey.trim()) {
-      setFormError("Campaign name and external key are required.");
+      setFormError("Campaign name and key are required.");
       return;
     }
     const budgetNum = Number.parseFloat(budgetUsd);
@@ -179,9 +231,11 @@ export function CampaignCreation() {
         notes: notes.trim() || null,
       });
       setCreatedCampaign(created);
+      setActiveCampaignId(created.id);
       setName("");
       setExternalKey(`cmp-${Date.now().toString(36)}`);
       setNotes("");
+      setSuccessSeq((seq) => seq + 1);
     } catch (err) {
       setFormError(getErrorMessage(err));
     } finally {
@@ -191,131 +245,146 @@ export function CampaignCreation() {
 
   return (
     <main className="dashboard-content">
-      <PageHeader
-        eyebrow="POST /API/V1/CAMPAIGNS"
-        title="Create Campaign"
-        description="Persist a new campaign directly into PostgreSQL. Create a brand inline if none exists yet."
-        action={
-          <Link className="secondary-button" href="/campaigns/performance">
-            View Campaigns
+      <div className="sw-page-centered">
+        <div className="sw-back-row">
+          <Link className="text-link campaign-action-link" href="/campaigns/performance">
+            <ArrowLeft size={14} /> Back to campaigns
           </Link>
-        }
-      />
+        </div>
 
-      {createdCampaign && (
-        <div className="banner-success" role="status">
-          <CheckCircle2 size={18} />
-          <div style={{ flex: 1 }}>
-            <strong>Campaign &ldquo;{createdCampaign.name}&rdquo; created ({formatUsd(createdCampaign.budget_usd)}).</strong>
-            <div style={{ display: "flex", gap: 14, marginTop: 6, flexWrap: "wrap" }}>
-              <Link className="text-link" href={`/campaigns/performance?campaign_id=${createdCampaign.id}`}>
-                Manage &amp; assign creators <ArrowRight size={13} />
-              </Link>
-              <Link className="text-link" href={`/budget-optimization?campaign_id=${createdCampaign.id}`}>
-                Optimize budget <ArrowRight size={13} />
-              </Link>
-              <Link className="text-link" href={`/risk-analysis?campaign_id=${createdCampaign.id}`}>
-                Predict &amp; assess risk <ArrowRight size={13} />
-              </Link>
+        <PageHeader
+          eyebrow="CAMPAIGNS"
+          title="New campaign"
+          description="Set the essentials now. You can assign creators and record results after creating."
+        />
+
+        <div ref={successRef} className="notification-anchor">
+          {createdCampaign && (
+            <div className="banner-success" role="status">
+              <CheckCircle2 size={18} />
+              <div style={{ flex: 1 }}>
+                <strong>&ldquo;{createdCampaign.name}&rdquo; created ({formatUsd(createdCampaign.budget_usd)}).</strong>
+                <div className="sw-inline-links">
+                  <Link className="text-link" href={`/campaigns/performance?campaign_id=${createdCampaign.id}`}>
+                    Open campaign <ArrowRight size={13} />
+                  </Link>
+                  <Link className="text-link" href={`/ai-studio/budget-optimization?campaign_id=${createdCampaign.id}`}>
+                    Optimize budget <ArrowRight size={13} />
+                  </Link>
+                </div>
+              </div>
             </div>
+          )}
+        </div>
+
+        {brandLoadError && (
+          <div className="sw-mb-4">
+            <ErrorState title="Could not load brands" message={brandLoadError} onRetry={() => void loadBrands()} />
           </div>
-        </div>
-      )}
+        )}
 
-      {brandLoadError && (
-        <div style={{ marginBottom: 14 }}>
-          <ErrorState title="Could not load brands" message={brandLoadError} onRetry={() => void loadBrands()} />
-        </div>
-      )}
-
-      <div className="section-stack">
+        <div className="section-stack">
         {showBrandForm && (
           <form className="panel" onSubmit={(e) => void handleCreateBrand(e)}>
             <div className="card-heading">
               <div>
-                <h2>
-                  <Building2 size={15} style={{ display: "inline", marginRight: 6 }} />
-                  Quick Create Brand
-                </h2>
-                <p>POST /api/v1/brands (manual record, USD currency)</p>
+                <h2><Building2 size={15} className="sw-inline-icon" /> Create brand</h2>
+                <p>Add a brand to link this campaign to.</p>
               </div>
               {brands.length > 0 && (
-                <button type="button" className="ghost-button" onClick={() => setShowBrandForm(false)}>
+                <button type="button" className="ghost-button btn-sm" onClick={() => setShowBrandForm(false)}>
                   Cancel
                 </button>
               )}
             </div>
             {brandFormError && (
-              <div style={{ marginTop: 12 }}>
+              <div className="sw-mt-3">
                 <ErrorState title="Brand creation failed" message={brandFormError} />
               </div>
             )}
-            <div className="form-grid-3" style={{ marginTop: 14 }}>
+            <div className="form-grid-3 sw-mt-4">
               <label className="form-field">
-                Brand Name
+                Brand name
                 <input
                   value={brandName}
                   onChange={(e) => {
-                    setBrandName(e.target.value);
-                    if (!brandSlug) setBrandSlug(slugify(e.target.value));
+                    const nextName = e.target.value;
+                    setBrandName(nextName);
+                    setBrandFormError(null);
+                    setSuggestedSlug(null);
+                    if (!slugManuallyEdited) {
+                      setBrandSlug(makeUniqueSlug(nextName, existingSlugs));
+                    }
                   }}
                   placeholder="Solstice Skincare"
                   required
                 />
               </label>
               <label className="form-field">
+                Industry
+                <input value={brandIndustry} onChange={(e) => setBrandIndustry(e.target.value)} required />
+              </label>
+              <label className="form-field">
+                Region
+                <input value={brandRegion} onChange={(e) => setBrandRegion(e.target.value)} required />
+              </label>
+              <label className="form-field">
                 Slug
                 <input
                   value={brandSlug}
-                  onChange={(e) => setBrandSlug(e.target.value)}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setBrandSlug(val);
+                    setBrandFormError(null);
+                    setSuggestedSlug(null);
+                    setSlugManuallyEdited(val.trim().length > 0);
+                  }}
+                  onBlur={() => {
+                    if (brandSlug.trim()) setBrandSlug(slugify(brandSlug));
+                  }}
                   placeholder="solstice-skincare"
+                  aria-invalid={isSlugDuplicate}
                   required
                 />
+                {(isSlugDuplicate || suggestedSlug) && (
+                  <span className="sw-slug-hint">
+                    Slug already exists.{" "}
+                    {(suggestedSlug ?? autoUniqueSlug) && (
+                      <button
+                        type="button"
+                        className="text-link sw-slug-apply"
+                        onClick={() => {
+                          const candidate = suggestedSlug ?? autoUniqueSlug;
+                          if (!candidate) return;
+                          setBrandSlug(candidate);
+                          setSlugManuallyEdited(true);
+                          setBrandFormError(null);
+                          setSuggestedSlug(null);
+                        }}
+                      >
+                        Use &ldquo;{suggestedSlug ?? autoUniqueSlug}&rdquo;
+                      </button>
+                    )}
+                  </span>
+                )}
               </label>
               <label className="form-field">
-                Industry
-                <input
-                  value={brandIndustry}
-                  onChange={(e) => setBrandIndustry(e.target.value)}
-                  required
-                />
-              </label>
-              <label className="form-field">
-                Primary Region
-                <input
-                  value={brandRegion}
-                  onChange={(e) => setBrandRegion(e.target.value)}
-                  required
-                />
-              </label>
-              <label className="form-field">
-                Brand Safety Tier
-                <select
-                  value={brandSafety}
-                  onChange={(e) => setBrandSafety(e.target.value as BrandSafetyTier)}
-                >
+                Safety tier
+                <select value={brandSafety} onChange={(e) => setBrandSafety(e.target.value as BrandSafetyTier)}>
                   {SAFETY_TIERS.map((tier) => (
-                    <option key={tier} value={tier}>
-                      {tier}
-                    </option>
+                    <option key={tier} value={tier}>{tier}</option>
                   ))}
                 </select>
               </label>
               <label className="form-field">
-                Typical Monthly Budget (USD)
-                <input
-                  type="number"
-                  step="0.01"
-                  min="1"
-                  value={brandBudget}
-                  onChange={(e) => setBrandBudget(e.target.value)}
-                />
+                Monthly budget (USD)
+                <input type="number" step="0.01" min="1" value={brandBudget} onChange={(e) => setBrandBudget(e.target.value)} />
               </label>
             </div>
             <div className="form-actions">
-              <span className="table-muted">Stored with is_synthetic=false, data_source=manual.</span>
-              <button type="submit" className="primary-button" disabled={creatingBrand}>
-                <Plus size={14} /> {creatingBrand ? "Saving…" : "Save Brand"}
+              <span />
+              <button type="submit" className="primary-button btn-sm" disabled={creatingBrand}>
+                <Plus size={14} /> {creatingBrand ? "Saving…" : "Save brand"}
               </button>
             </div>
           </form>
@@ -327,180 +396,137 @@ export function CampaignCreation() {
           <form className="panel" onSubmit={(e) => void handleSubmit(e)}>
             <div className="card-heading">
               <div>
-                <h2>Campaign Details</h2>
-                <p>Server assigns UUID, audit timestamps, and manual provenance.</p>
+                <h2>Campaign essentials</h2>
               </div>
-              {!showBrandForm && (
-                <button
-                  type="button"
-                  className="secondary-button btn-sm"
-                  onClick={() => setShowBrandForm(true)}
-                >
-                  <Plus size={13} /> New Brand
-                </button>
-              )}
             </div>
 
             {formError && (
-              <div style={{ marginTop: 12 }}>
+              <div className="sw-mt-3">
                 <ErrorState title="Could not create campaign" message={formError} />
               </div>
             )}
 
-            {totalBrands > brands.length && (
-              <div className="banner-info" style={{ marginTop: 12, marginBottom: 0 }}>
-                <span>
-                  Showing the first {brands.length} of {totalBrands} brands in the dropdown.
-                </span>
-              </div>
-            )}
-
-            <div className="form-grid" style={{ marginTop: 14 }}>
-              <label className="form-field">
-                Brand
-                <select value={brandId} onChange={(e) => setBrandId(e.target.value)} required>
-                  <option value="">Select a brand…</option>
-                  {brands.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name} ({b.industry}) {b.is_synthetic ? "· synthetic" : ""}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="form-field">
-                External Key (unique)
-                <input
-                  value={externalKey}
-                  onChange={(e) => setExternalKey(e.target.value)}
-                  placeholder="cmp-summer-2026"
-                  required
-                />
-              </label>
+            <div className="form-grid sw-mt-4">
               <label className="form-field form-wide">
-                Campaign Name
+                Campaign name
                 <input
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Q1 Creator Product Launch"
+                  placeholder="Q1 Product Launch"
                   required
                 />
               </label>
+              <div className="form-field">
+                <div className="sw-label-row">
+                  <label htmlFor="sw-campaign-brand-select">Brand</label>
+                  <button
+                    type="button"
+                    className="sw-inline-predict-btn"
+                    onClick={() => setShowBrandForm((v) => !v)}
+                    aria-expanded={showBrandForm}
+                  >
+                    {showBrandForm ? "Hide brand form" : "+ Create a new brand"}
+                  </button>
+                </div>
+                <select
+                  id="sw-campaign-brand-select"
+                  value={brandId}
+                  onChange={(e) => setBrandId(e.target.value)}
+                  required
+                >
+                  <option value="">Select a brand…</option>
+                  {brands.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name} ({b.industry})
+                    </option>
+                  ))}
+                </select>
+              </div>
               <label className="form-field">
                 Objective
-                <select
-                  value={objective}
-                  onChange={(e) => setObjective(e.target.value as CampaignObjective)}
-                >
+                <select value={objective} onChange={(e) => setObjective(e.target.value as CampaignObjective)}>
                   {OBJECTIVES.map((obj) => (
-                    <option key={obj} value={obj}>
-                      {obj}
-                    </option>
+                    <option key={obj} value={obj}>{obj}</option>
                   ))}
                 </select>
               </label>
               <label className="form-field">
-                Initial Status
-                <select
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value as CampaignStatus)}
-                >
-                  {STATUSES.map((st) => (
-                    <option key={st} value={st}>
-                      {st}
-                    </option>
-                  ))}
-                </select>
+                Total budget (USD)
+                <input type="number" step="0.01" min="1" value={budgetUsd} onChange={(e) => setBudgetUsd(e.target.value)} required />
               </label>
               <label className="form-field">
-                Target Category
-                <input
-                  value={targetCategory}
-                  onChange={(e) => setTargetCategory(e.target.value)}
-                  required
-                />
+                Target category
+                <input value={targetCategory} onChange={(e) => setTargetCategory(e.target.value)} required />
               </label>
               <label className="form-field">
-                Target Region
-                <input
-                  value={targetRegion}
-                  onChange={(e) => setTargetRegion(e.target.value)}
-                  required
-                />
+                Start date
+                <input type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
               </label>
               <label className="form-field">
-                Preferred Platform (optional)
-                <select
-                  value={targetPlatform}
-                  onChange={(e) => setTargetPlatform(e.target.value as Platform | "")}
-                >
-                  <option value="">Any platform</option>
-                  {PLATFORMS.map((p) => (
-                    <option key={p} value={p}>
-                      {p}
-                    </option>
-                  ))}
-                </select>
+                End date
+                <input type="date" value={endDate} onChange={(e) => setEndDate(e.target.value)} required />
               </label>
               <label className="form-field">
-                Total Budget (USD)
-                <input
-                  type="number"
-                  step="0.01"
-                  min="1"
-                  value={budgetUsd}
-                  onChange={(e) => setBudgetUsd(e.target.value)}
-                  required
-                />
-              </label>
-              <label className="form-field">
-                Risk Ceiling (0 – 1)
-                <input
-                  type="number"
-                  step="0.01"
-                  min="0"
-                  max="1"
-                  value={riskCeiling}
-                  onChange={(e) => setRiskCeiling(e.target.value)}
-                  required
-                />
-              </label>
-              <label className="form-field">
-                Start Date
-                <input
-                  type="date"
-                  value={startDate}
-                  onChange={(e) => setStartDate(e.target.value)}
-                  required
-                />
-              </label>
-              <label className="form-field">
-                End Date
-                <input
-                  type="date"
-                  value={endDate}
-                  onChange={(e) => setEndDate(e.target.value)}
-                  required
-                />
-              </label>
-              <label className="form-field form-wide">
-                Notes (optional)
-                <textarea
-                  rows={3}
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  placeholder="Campaign brief, deliverables, or target audience notes…"
-                />
+                Target region
+                <input value={targetRegion} onChange={(e) => setTargetRegion(e.target.value)} required />
               </label>
             </div>
 
+            <div className="sw-mt-4">
+              <button
+                type="button"
+                className="sw-disclosure-btn"
+                onClick={() => setShowAdvanced((v) => !v)}
+                aria-expanded={showAdvanced}
+              >
+                <ChevronDown size={14} className={showAdvanced ? "sw-rotated" : ""} />
+                More options (platform, risk ceiling, notes)
+              </button>
+
+              {showAdvanced && (
+                <div className="form-grid sw-mt-3 sw-inline-panel">
+                  <label className="form-field">
+                    Preferred platform
+                    <select value={targetPlatform} onChange={(e) => setTargetPlatform(e.target.value as Platform | "")}>
+                      <option value="">Any platform</option>
+                      {PLATFORMS.map((p) => (
+                        <option key={p} value={p}>{p}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-field">
+                    Initial status
+                    <select value={status} onChange={(e) => setStatus(e.target.value as CampaignStatus)}>
+                      {STATUSES.map((st) => (
+                        <option key={st} value={st}>{st}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="form-field">
+                    Risk ceiling (0–1)
+                    <input type="number" step="0.01" min="0" max="1" value={riskCeiling} onChange={(e) => setRiskCeiling(e.target.value)} required />
+                  </label>
+                  <label className="form-field">
+                    External key
+                    <input value={externalKey} onChange={(e) => setExternalKey(e.target.value)} required />
+                  </label>
+                  <label className="form-field form-wide">
+                    Notes
+                    <textarea rows={3} value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Campaign brief or deliverables…" />
+                  </label>
+                </div>
+              )}
+            </div>
+
             <div className="form-actions">
-              <span className="table-muted">All budgets are stored in USD (MVP constraint).</span>
+              <span className="table-muted">Budgets are stored in USD.</span>
               <button type="submit" className="primary-button" disabled={submitting || !brandId}>
-                <Plus size={14} /> {submitting ? "Creating…" : "Create Campaign"}
+                <Plus size={14} /> {submitting ? "Creating…" : "Create campaign"}
               </button>
             </div>
           </form>
         )}
+        </div>
       </div>
     </main>
   );

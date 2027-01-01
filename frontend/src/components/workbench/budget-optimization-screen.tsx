@@ -7,9 +7,10 @@ export function BudgetOptimizationScreen() {
   return (
     <main className="dashboard-content workbench-content">
       <PageHeader
-        eyebrow="M4.6 OR-TOOLS BUDGET OPTIMIZATION"
-        title="Budget Optimizer"
-        description="Run constraint-based creator allocation, generate alternative rosters, and compare scenarios side by side."
+        className="sw-ai-hero"
+        eyebrow="STEP 05 · OPTIMIZE"
+        title="Budget Optimization"
+        description="Allocate campaign budget across eligible creators using constraint optimization."
       />
       <Suspense fallback={<LoadingState label="Loading budget optimizer" rows={4} />}>
         <OptimizationPreview />
