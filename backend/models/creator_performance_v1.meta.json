@@ -1,4 +1,70 @@
 {
+  "artifact_contract_version": "m8-creator-model-artifact-v1",
+  "feature_schema_version": "m8-creator-features-v1",
+  "feature_schema": {
+    "feature_schema_version": "m8-creator-features-v1",
+    "preprocessor_version": "tabular-median-onehot-missing-v1",
+    "numeric_columns": [
+      "followers",
+      "follower_growth_rate_30d",
+      "avg_views",
+      "avg_likes",
+      "avg_comments",
+      "avg_shares",
+      "engagement_rate",
+      "posts_last_30d",
+      "engagement_volatility",
+      "audience_authenticity_score",
+      "brand_safety_score",
+      "trust_score",
+      "audience_relevance_score",
+      "estimated_fee_usd",
+      "deliverables_count",
+      "historical_campaign_count",
+      "historical_avg_engagement_rate",
+      "historical_avg_ctr",
+      "historical_avg_conversion_rate",
+      "historical_avg_roas"
+    ],
+    "categorical_columns": [
+      "platform",
+      "tier",
+      "primary_category",
+      "niche",
+      "country_code",
+      "primary_language",
+      "campaign_objective",
+      "campaign_target_category",
+      "campaign_target_region"
+    ],
+    "numeric_encoding": "training-median-imputation plus per-column missing indicator",
+    "categorical_encoding": "training-category one-hot plus missing and unknown indicators",
+    "category_normalization": "strip and casefold"
+  },
+  "feature_schema_fingerprint": "ca7fd2e05c97e863101908d87dd53d6a9cb8cbfe280f2af93ecd0eecd48ee00e",
+  "training_provenance": {
+    "dataset_name": "SpendWise-AI deterministic synthetic generator dataset",
+    "dataset_version": "m2.1-generator-synthetic-v1",
+    "data_mode": "synthetic",
+    "is_synthetic": true,
+    "random_seed": 42,
+    "seed_version": "v1.0.0",
+    "dataset_as_of": "2026-12-30T00:00:00+00:00",
+    "dataset_generation": {
+      "generator": "app.db.seed.generator.generate_synthetic_dataset",
+      "random_seed": 42,
+      "seed_version": "v1.0.0",
+      "dataset_as_of": "2026-12-30T00:00:00+00:00"
+    },
+    "training_config": {
+      "random_state": 42,
+      "ridge_alpha": 1.0,
+      "requested_test_size": 0.25,
+      "actual_test_size": 0.131528,
+      "split_strategy": "temporal_campaign_holdout",
+      "selected_model": "ridge"
+    }
+  },
   "model_version": "m3.3-creator-ridge-v1",
   "target_name": "campaign_engagement_rate",
   "target_definition": "engagements / impressions from final campaign_results",
@@ -49,48 +115,66 @@
     "historical_avg_roas",
     "historical_avg_roas__missing",
     "platform=instagram",
+    "platform=tiktok",
+    "platform=twitch",
+    "platform=x",
     "platform=youtube",
     "platform__missing",
     "platform__unknown",
     "tier=macro",
+    "tier=mega",
     "tier=micro",
     "tier=mid",
     "tier=nano",
     "tier__missing",
     "tier__unknown",
     "primary_category=beauty",
-    "primary_category=education",
+    "primary_category=fashion",
+    "primary_category=fitness",
     "primary_category=food",
-    "primary_category=lifestyle",
-    "primary_category=technology",
+    "primary_category=tech",
+    "primary_category=travel",
     "primary_category__missing",
     "primary_category__unknown",
     "niche=beauty",
-    "niche=education",
+    "niche=fashion",
+    "niche=fitness",
     "niche=food",
-    "niche=lifestyle",
-    "niche=technology",
+    "niche=tech",
+    "niche=travel",
     "niche__missing",
     "niche__unknown",
     "country_code=au",
     "country_code=ca",
+    "country_code=de",
     "country_code=gb",
     "country_code=in",
     "country_code=us",
     "country_code__missing",
     "country_code__unknown",
+    "primary_language=de",
     "primary_language=en",
     "primary_language__missing",
     "primary_language__unknown",
     "campaign_objective=awareness",
     "campaign_objective=conversions",
+    "campaign_objective=launch",
+    "campaign_objective=traffic",
     "campaign_objective__missing",
     "campaign_objective__unknown",
     "campaign_target_category=beauty",
-    "campaign_target_category=technology",
+    "campaign_target_category=fashion",
+    "campaign_target_category=fitness",
+    "campaign_target_category=food",
+    "campaign_target_category=tech",
+    "campaign_target_category=travel",
     "campaign_target_category__missing",
     "campaign_target_category__unknown",
-    "campaign_target_region=global english",
+    "campaign_target_region=au",
+    "campaign_target_region=ca",
+    "campaign_target_region=de",
+    "campaign_target_region=gb",
+    "campaign_target_region=in",
     "campaign_target_region=us",
     "campaign_target_region__missing",
     "campaign_target_region__unknown"
@@ -130,237 +214,1268 @@
       "campaign_target_region"
     ],
     "medians": {
-      "followers": 160500.0,
-      "follower_growth_rate_30d": 0.048,
-      "avg_views": 60000.0,
-      "avg_likes": 5864.5,
-      "avg_comments": 768.0,
-      "avg_shares": 349.0,
-      "engagement_rate": 0.0485,
-      "posts_last_30d": 7.5,
-      "engagement_volatility": 0.16,
-      "audience_authenticity_score": 0.92,
-      "brand_safety_score": 0.92,
-      "trust_score": 0.92,
-      "audience_relevance_score": 0.0,
-      "estimated_fee_usd": 697.5,
+      "followers": 61468.0,
+      "follower_growth_rate_30d": 0.01625,
+      "avg_views": 25415.0,
+      "avg_likes": 2202.0,
+      "avg_comments": 228.0,
+      "avg_shares": 295.0,
+      "engagement_rate": 0.0419,
+      "posts_last_30d": 14.0,
+      "engagement_volatility": 0.1584,
+      "audience_authenticity_score": 0.85765,
+      "brand_safety_score": 0.8183,
+      "trust_score": 0.8399749999999999,
+      "audience_relevance_score": 1.0,
+      "estimated_fee_usd": 475.26,
       "deliverables_count": 2.0,
-      "historical_campaign_count": 0.0,
-      "historical_avg_engagement_rate": 0.0,
-      "historical_avg_ctr": 0.0,
-      "historical_avg_conversion_rate": 0.0,
-      "historical_avg_roas": 0.0
+      "historical_campaign_count": 1.0,
+      "historical_avg_engagement_rate": 0.034952697654293055,
+      "historical_avg_ctr": 0.024778847031261597,
+      "historical_avg_conversion_rate": 0.06710298814686291,
+      "historical_avg_roas": 7.194208605931156
     },
     "categories": {
       "platform": [
         "instagram",
+        "tiktok",
+        "twitch",
+        "x",
         "youtube"
       ],
       "tier": [
         "macro",
+        "mega",
         "micro",
         "mid",
         "nano"
       ],
       "primary_category": [
         "beauty",
-        "education",
+        "fashion",
+        "fitness",
         "food",
-        "lifestyle",
-        "technology"
+        "tech",
+        "travel"
       ],
       "niche": [
         "beauty",
-        "education",
+        "fashion",
+        "fitness",
         "food",
-        "lifestyle",
-        "technology"
+        "tech",
+        "travel"
       ],
       "country_code": [
         "au",
         "ca",
+        "de",
         "gb",
         "in",
         "us"
       ],
       "primary_language": [
+        "de",
         "en"
       ],
       "campaign_objective": [
         "awareness",
-        "conversions"
+        "conversions",
+        "launch",
+        "traffic"
       ],
       "campaign_target_category": [
         "beauty",
-        "technology"
+        "fashion",
+        "fitness",
+        "food",
+        "tech",
+        "travel"
       ],
       "campaign_target_region": [
-        "global english",
+        "au",
+        "ca",
+        "de",
+        "gb",
+        "in",
         "us"
       ]
     }
   },
   "uncertainty": {
     "method": "out_of_fold_residual_std_error",
-    "residual_std_error": 0.00813310361056133,
+    "residual_std_error": 0.007793200770468561,
     "z_score": 1.96,
-    "n_residuals": 8,
-    "note": "Symmetric +/- 1.96 * residual_std_error interval clipped to [0, 1]. Computed from validation residuals (out_of_fold_residual_std_error); approximate and preliminary due to small synthetic sample size."
+    "n_residuals": 449,
+    "note": "Symmetric +/- 1.96 * residual_std_error interval clipped to [0, 1]. Computed from validation residuals (out_of_fold_residual_std_error); from calibrated synthetic data (preliminary demonstration estimate)."
   },
   "evaluation": {
-    "dataset_version": "m3.1-synthetic-v1",
+    "dataset_version": "m2.1-generator-synthetic-v1",
     "is_synthetic": true,
-    "n_total": 8,
-    "n_train": 6,
-    "n_test": 2,
-    "n_features_encoded": 86,
-    "test_size": 0.25,
+    "n_total": 517,
+    "n_train": 449,
+    "n_test": 68,
+    "n_features_encoded": 104,
+    "test_size": 0.131528,
     "random_state": 42,
+    "split_strategy": {
+      "strategy": "temporal_campaign_holdout",
+      "train_campaign_count": 64,
+      "test_campaign_count": 10,
+      "campaign_overlap_count": 0,
+      "creator_overlap_count": 58,
+      "strictly_chronological": true,
+      "train_start_range": [
+        "2025-07-08",
+        "2026-08-14"
+      ],
+      "train_end_range": [
+        "2025-07-15",
+        "2026-08-27"
+      ],
+      "test_start_range": [
+        "2026-09-09",
+        "2026-11-22"
+      ],
+      "test_end_range": [
+        "2026-09-29",
+        "2026-12-12"
+      ],
+      "note": "CV and model selection run exclusively on train+validation campaigns using GroupKFold by campaign_id; test campaigns are held out untouched."
+    },
     "target_stats": {
-      "min": 0.03553921568627451,
-      "max": 0.085,
-      "mean": 0.05900768356095243,
-      "std": 0.017407455244113752
+      "min": 0.005629757732038355,
+      "max": 0.11666666666666667,
+      "mean": 0.04067012718211989,
+      "std": 0.02336511346836625
     },
     "holdout": {
       "train_creator_ids": [
-        "827ffb4c-f4bf-5ef8-9eae-eb4fd85ceac0",
-        "b17ee441-535a-5774-b72f-00fd25d7138a",
-        "3cdb4d42-3d9b-5add-90b7-62b4c1551113",
-        "575c604d-58e2-5ac9-95b2-c391f7c29551",
-        "af03e365-f765-59a0-b715-cae8d7eff38f",
-        "610c5bfa-5a13-5670-bbb7-5392f06e6032"
+        "022656de-50e3-5b47-b0c7-884a7099f76c",
+        "028a616f-f2b2-5470-a9a3-35e168cd72ed",
+        "06368227-c072-54c5-a7f1-bf0668a2301f",
+        "07d2a26c-f6be-5465-b054-cbde886e1bdd",
+        "0b5e429f-c11d-5e92-8860-e2a0905f3871",
+        "0b9f97b3-3ff7-5d72-9cb3-92c56fd465fa",
+        "0be3c783-5f58-52a1-92c9-03afe4477c0c",
+        "0cfb9aef-bcda-5205-bd03-e6663491e74d",
+        "0f01aee8-7ab5-59a4-b22b-657f59566271",
+        "0f9a2b0a-06c0-5162-9d95-a74106ecbb5a",
+        "10664360-5089-5792-a02c-69c371f065fa",
+        "10d40c1f-41ae-569b-9f47-1b2f96087603",
+        "1170a175-0311-58f8-9d1d-fb0d2e7cca87",
+        "12192fa5-2913-517e-b3ca-c15432413252",
+        "155bed18-c106-57f6-b79b-16c0045679c5",
+        "158d529a-00db-52e0-8668-988a9936f562",
+        "1c2616ce-4a3b-5aca-a637-efa745dadf5b",
+        "1e41ca65-ca2e-5e9c-aacc-37d4aff416d3",
+        "1eeeacd0-b12e-5191-a8e8-2f78feb8468e",
+        "1f58a076-7e52-52d0-a9c7-507e5421bf6a",
+        "200aebdf-a5ea-5d2c-b6d1-b022f4666619",
+        "2100ea09-f8d6-50e0-9e23-ec9167b36b74",
+        "22966e8f-9ca5-5cb1-9046-06c75274dc46",
+        "25912915-cd6f-5148-b2b3-65bf24931f7a",
+        "26bf408b-0d8a-58b9-bf07-819e6ca2c52b",
+        "27231113-8c83-597a-a6fa-ee8453de047c",
+        "2acbdf10-ee90-59b8-b786-f3d6af23ec28",
+        "2d3ca52e-03ca-5e9f-a2af-d4cded07caf5",
+        "2e107c42-b7be-5a92-9f2e-0b22ae56250c",
+        "2fee04ee-3c02-584f-80c7-de353a738056",
+        "32475674-8f64-51fb-8e7d-01eed3f73dd2",
+        "3276a7e6-6e4e-5635-82c8-687e270be165",
+        "39fea9f7-94a4-5bf9-8ae3-8b181035f159",
+        "3b1b58e0-d3c3-5ddc-a7fe-170b1ff9825f",
+        "3d98e14a-ca37-5fc6-a4b3-46ebdddfb5c2",
+        "3ebe3d86-6e99-5b45-b4b2-e0da790730ee",
+        "4245ee92-6bea-567f-b535-0f48948536a6",
+        "4318ccdf-fda2-531c-8a2b-99c81b8ad1ee",
+        "4377011e-4ca5-507a-a190-ee60d34efd73",
+        "451e4f82-531b-5d06-bd7e-d414fbe337ee",
+        "4811ebd0-0e5c-5d5a-83c8-375ae38fb817",
+        "48c90403-5702-51e9-9797-4023181c0d78",
+        "4ad96f89-1b91-5e9d-898b-6d7a5db2f0c7",
+        "4ced7ee8-904f-5a82-be00-3db6e63bcb72",
+        "4fe366d8-987b-5e1c-9b6e-0939c35c4598",
+        "5123c911-70ad-57e4-8b12-a34e7c102319",
+        "514e4fc6-8a30-5f18-818a-3ab35b4bae23",
+        "5a8817f6-6510-58e5-9dd9-9b310808b2c5",
+        "61214e55-9a17-58fd-9ccd-44d3df1dc2b0",
+        "61d55c42-6c04-5c24-84a8-10040d082c0a",
+        "6941a555-625f-54f1-9129-d5d005aeb971",
+        "69883ec2-1426-58da-a0b8-fe561b0c4b37",
+        "6a5c6c34-4a5f-55bf-a641-bea0bd25e9eb",
+        "6fca884f-b6f3-5aaf-ad2d-9da06303a946",
+        "7298a960-0042-5619-ad7f-edba80fab3a7",
+        "74f1a090-8627-5ea4-849e-a9725bca1f73",
+        "7562983c-3b06-593e-abcb-53994a50fce1",
+        "758c648d-aa94-58bb-a520-8a4245f15340",
+        "796800b0-6616-558d-8e2c-49ab5a559088",
+        "797f8ec3-3a1d-5fa3-a3f7-bdcfe962111a",
+        "7a032160-ffdd-5108-8db5-d22f5eaddc7b",
+        "7bf5b050-5dad-5e19-a612-e9815411d583",
+        "7f810459-2ec4-5a0e-ad26-feb7890e39d8",
+        "804e36c8-d871-52c3-87f5-0d9d51985d0e",
+        "8271683a-fc7e-54c6-bc00-f2330f508d43",
+        "82a46f76-dcec-5efc-a5ce-02d53f4d23b3",
+        "8768c914-3a39-5d5d-ad8b-8db95aa98fcb",
+        "87ae290b-aa60-5917-af91-6a8f03c7d648",
+        "888fc95f-1349-5686-b8e7-f8b9ef144e52",
+        "89485559-40c9-5364-af84-ef6ea02da5c5",
+        "8c627726-59fc-5749-abcc-e324fc0f7f7e",
+        "8d56c37e-4a44-5be6-8365-e92f86d66df0",
+        "8f17feaf-dd3f-56db-b7a1-11aa9158f83a",
+        "8fab56eb-1118-5834-b135-b6822b4d1e0a",
+        "936769ef-bfae-50c1-b885-7df977515d3a",
+        "94ed4c7a-5ce9-5569-a0c9-479e9a646dbf",
+        "962edb5e-831e-591a-a88f-4bde33bfc530",
+        "98a825c9-798e-5759-a4b9-e857f8e9fa1a",
+        "98d8d57e-ad58-5a0b-911d-e19ad5faa079",
+        "9bd9e85f-6dbb-5879-b6df-2ce0dcb449fb",
+        "9c9eda31-2d69-5f5c-a20d-0be73942e2cd",
+        "9e6267d1-c920-5fa5-b638-78b437706235",
+        "9f138d7a-4479-565d-963e-2fb501868451",
+        "a16cf5a3-45f1-5e8e-8867-966bcfc3d0e1",
+        "a368bf0e-cddf-59f4-af6e-6b6e837c2fd2",
+        "a5ec1533-47a2-54c1-9a32-4a23852d14d4",
+        "a66b8d1b-d10f-576a-915a-e660a96f5995",
+        "a864fdc2-8c9d-5a65-9970-eadfe645170d",
+        "ab0c967c-0190-58e1-a7b8-1357a9571777",
+        "ac538df2-7d0c-59f3-b48d-88c95d185b76",
+        "acc7fec6-93c2-5624-9faf-f4eb825ba35a",
+        "adefd7f0-1710-5555-b9b4-2cfdf3670605",
+        "ae99b1fd-cdd7-5e74-a071-f079817cfd0f",
+        "af2dd7bd-4f5d-566a-823a-54f7282a8abc",
+        "b330db46-0b64-5a30-8ece-b944a4335a9b",
+        "b83682b0-5d30-5cde-9f34-c508478642dc",
+        "b8e01e22-e82c-5745-ac66-62b35946d533",
+        "ba2f2ea3-a235-5b2b-a332-8fc071d9900b",
+        "be36951b-36d6-5cfd-91a9-134827dbe44c",
+        "c1366b5c-4cad-5152-b5f4-cfdcd19bea0a",
+        "c3d666c7-9a24-5039-beb1-4b7a29d77b35",
+        "c4cebb60-8dd9-50c9-96ba-42086fd3a925",
+        "c5d006f7-f7ce-56b7-aefe-a680550df64c",
+        "c88b965e-7ae7-57f9-8a35-849bdde9967b",
+        "caf9f785-df8a-5d11-9089-367c787ab51f",
+        "cdeabf14-76f2-5ce1-b12e-16b1e0ff5ef8",
+        "cf47fb3c-c04f-507e-84bb-8ee5878de281",
+        "d0ff506f-51c5-587a-be20-486370c9ce14",
+        "d2bc7133-8621-5aec-9c69-40d5e96ab280",
+        "d4178966-1ab5-5d1c-8480-1f069fdebdf5",
+        "d45814be-6b59-5434-8667-3e6d8b7703d4",
+        "d46dee8e-0d69-5a37-88a8-6da3026cc1cd",
+        "d6be54dc-f70b-58c3-9b2d-24da6090b285",
+        "db666ace-9bc6-508c-99c8-d5e5e99ecc5d",
+        "df3c32f0-d730-5d7f-8130-d1dfaa8ea361",
+        "eac0c1d7-c725-5d9a-a6d2-191a14cb3b57",
+        "ee775504-738b-559b-a81b-e1437b950dd5",
+        "f001d2c2-9e88-5079-ad2b-9a9aa4cbbd56",
+        "f1410690-daa5-52e7-844b-72c551053230",
+        "f1f54b58-6969-5883-aea1-4d7d5bc14dc8",
+        "f235a751-6b47-5173-beab-f1553ab537e1",
+        "f4d566a8-f320-5f2b-94a5-ccd615bd66de",
+        "f62629c9-400a-531c-abeb-4c65d3f944d0",
+        "f9dc2eb2-8e72-50e8-ae25-93db13478863",
+        "fb546dfe-26ba-5144-ba3b-37c206a832ce",
+        "fc0af5a9-7abe-53ef-97a9-e4497caa106d",
+        "fdf6f730-6dc3-5081-bdd0-175c04011adf"
       ],
       "test_creator_ids": [
-        "f041be86-f29a-5b55-a653-e4f5be5bd3ae",
-        "9fc6e21f-96ef-5d75-a72d-573a8dae791a"
+        "10664360-5089-5792-a02c-69c371f065fa",
+        "12192fa5-2913-517e-b3ca-c15432413252",
+        "158d529a-00db-52e0-8668-988a9936f562",
+        "1c2616ce-4a3b-5aca-a637-efa745dadf5b",
+        "1e41ca65-ca2e-5e9c-aacc-37d4aff416d3",
+        "1eeeacd0-b12e-5191-a8e8-2f78feb8468e",
+        "2100ea09-f8d6-50e0-9e23-ec9167b36b74",
+        "25912915-cd6f-5148-b2b3-65bf24931f7a",
+        "2acbdf10-ee90-59b8-b786-f3d6af23ec28",
+        "2e107c42-b7be-5a92-9f2e-0b22ae56250c",
+        "32475674-8f64-51fb-8e7d-01eed3f73dd2",
+        "3276a7e6-6e4e-5635-82c8-687e270be165",
+        "3d98e14a-ca37-5fc6-a4b3-46ebdddfb5c2",
+        "451e4f82-531b-5d06-bd7e-d414fbe337ee",
+        "4ced7ee8-904f-5a82-be00-3db6e63bcb72",
+        "5123c911-70ad-57e4-8b12-a34e7c102319",
+        "5a8817f6-6510-58e5-9dd9-9b310808b2c5",
+        "7562983c-3b06-593e-abcb-53994a50fce1",
+        "7a032160-ffdd-5108-8db5-d22f5eaddc7b",
+        "7bf5b050-5dad-5e19-a612-e9815411d583",
+        "7f810459-2ec4-5a0e-ad26-feb7890e39d8",
+        "82a46f76-dcec-5efc-a5ce-02d53f4d23b3",
+        "87ae290b-aa60-5917-af91-6a8f03c7d648",
+        "888fc95f-1349-5686-b8e7-f8b9ef144e52",
+        "89485559-40c9-5364-af84-ef6ea02da5c5",
+        "8c627726-59fc-5749-abcc-e324fc0f7f7e",
+        "8d56c37e-4a44-5be6-8365-e92f86d66df0",
+        "8f17feaf-dd3f-56db-b7a1-11aa9158f83a",
+        "8fab56eb-1118-5834-b135-b6822b4d1e0a",
+        "94ed4c7a-5ce9-5569-a0c9-479e9a646dbf",
+        "98a825c9-798e-5759-a4b9-e857f8e9fa1a",
+        "9bd9e85f-6dbb-5879-b6df-2ce0dcb449fb",
+        "9f138d7a-4479-565d-963e-2fb501868451",
+        "a368bf0e-cddf-59f4-af6e-6b6e837c2fd2",
+        "a5ec1533-47a2-54c1-9a32-4a23852d14d4",
+        "a66b8d1b-d10f-576a-915a-e660a96f5995",
+        "a864fdc2-8c9d-5a65-9970-eadfe645170d",
+        "ab0c967c-0190-58e1-a7b8-1357a9571777",
+        "acc7fec6-93c2-5624-9faf-f4eb825ba35a",
+        "adefd7f0-1710-5555-b9b4-2cfdf3670605",
+        "b330db46-0b64-5a30-8ece-b944a4335a9b",
+        "b83682b0-5d30-5cde-9f34-c508478642dc",
+        "b8e01e22-e82c-5745-ac66-62b35946d533",
+        "ba2f2ea3-a235-5b2b-a332-8fc071d9900b",
+        "c3d666c7-9a24-5039-beb1-4b7a29d77b35",
+        "caf9f785-df8a-5d11-9089-367c787ab51f",
+        "cdeabf14-76f2-5ce1-b12e-16b1e0ff5ef8",
+        "cf47fb3c-c04f-507e-84bb-8ee5878de281",
+        "d4178966-1ab5-5d1c-8480-1f069fdebdf5",
+        "d45814be-6b59-5434-8667-3e6d8b7703d4",
+        "db666ace-9bc6-508c-99c8-d5e5e99ecc5d",
+        "ee775504-738b-559b-a81b-e1437b950dd5",
+        "f1f54b58-6969-5883-aea1-4d7d5bc14dc8",
+        "f235a751-6b47-5173-beab-f1553ab537e1",
+        "f4d566a8-f320-5f2b-94a5-ccd615bd66de",
+        "f9dc2eb2-8e72-50e8-ae25-93db13478863",
+        "fb546dfe-26ba-5144-ba3b-37c206a832ce",
+        "fdf6f730-6dc3-5081-bdd0-175c04011adf"
+      ],
+      "train_campaign_ids": [
+        "00b62024-0adf-5739-afe8-564fe9948038",
+        "0726cb8e-e3e0-5081-bb71-e07c9fb34a68",
+        "0e44e68b-0083-5f60-996f-d3736a360f1f",
+        "13a35dde-5872-5983-b0c8-c81e0e3a1c50",
+        "195ce478-f97d-5b0c-9adb-2294240b25b6",
+        "1acf3922-6dae-5bd8-894b-dac63b3e1910",
+        "22899958-2ff4-5c3e-8d30-05b24d771116",
+        "2621f6e2-0968-5760-b21a-b98e82c6197c",
+        "26df12ef-9250-5c11-941b-350e83f14b0d",
+        "2ecc8b0e-8924-5504-bb17-30f3f9fb69bd",
+        "3311a70d-11ec-54ed-9841-d9ded4e78ad5",
+        "3347673b-47c7-5cc7-ab17-654451a88a09",
+        "33aa9e43-8459-5b09-846d-9b84d09a4332",
+        "3edce881-178a-5efa-943f-d24520c66a1e",
+        "440cc967-727c-5455-b9ee-28b21fdcfd5e",
+        "4bcef1e9-d1c8-5529-92ab-5591023f1429",
+        "4bf78e0e-9d49-5709-a6fb-9ac8921737c4",
+        "5006994e-2b83-541c-b436-0fbb838e865d",
+        "514789ac-aaec-56e6-8b33-70666d2429bd",
+        "51492370-0934-5e5d-b459-00faf5242110",
+        "55bf37cc-0e8a-5353-836f-58872de0ac05",
+        "565641e8-7410-558e-bc88-a9d3445bfd75",
+        "56d3abb5-98d5-50e6-9b4e-b888fd24e142",
+        "59ffd088-28c0-591b-aa36-c72690b8b423",
+        "5e16fddc-1e8c-5df7-95f7-b64619dd98c6",
+        "5eb8102b-e599-5da8-88c1-7aabc42899ea",
+        "604787a1-0a10-5da3-a810-c509dad70994",
+        "6190f01f-338a-5de2-99bc-2d0178726460",
+        "61aa4df6-a869-59e0-a9af-00c3ddfc08e6",
+        "6616f5ec-ce8a-566c-add0-4b1ed2c0852b",
+        "69d12a31-ef3f-517f-bbb2-46240f9366a5",
+        "6d89e620-7a46-505d-a573-87e41fc61e49",
+        "6f978612-d3c0-51f1-8802-3fdf7227650f",
+        "6f9ca61b-684b-5223-b1ae-8c0ecdd6d07f",
+        "70509742-dd4b-52a4-8ed3-9cb4c389c9ec",
+        "77b7f1ca-4cbb-52db-9145-549d6b1e3d34",
+        "7aa6e714-92bb-55e6-bbe1-890db585a853",
+        "7ef94b02-1552-5dbe-afa7-eec12c47f645",
+        "8591106b-9d0c-566c-a756-55ae79400a2a",
+        "88a86049-2f7c-5d56-b3e7-6140ec12dba7",
+        "93f105b6-aa95-5d80-94ef-256301980cad",
+        "95d4a1d6-b037-5a3d-ae5f-4862070f7f33",
+        "99a45c17-0986-5122-99b1-07894f569c93",
+        "9b52b00c-9879-5bb7-b84a-216d79087288",
+        "9b5dc32f-3ce7-5a64-b893-8b49baee566b",
+        "9e71a644-b0f3-553d-820a-77f0883b9b22",
+        "a328501c-e1fb-5580-82af-9ba2862f2a35",
+        "aeb49fb3-ace2-5ad3-affd-a71fd8306e82",
+        "b6397e16-2a08-5fc9-8b22-aaf28250d82e",
+        "b7546848-1561-5b6f-be0e-cc45f3a9eed9",
+        "bd969710-79f7-5e86-b5b5-f2246c6da635",
+        "c792d7e0-113a-5128-8ebb-86cb511ff8b5",
+        "cf417a86-de63-5c65-afee-968458c09495",
+        "d381b57a-add7-53b1-9226-79aadb7d8f09",
+        "d68bb172-6cad-558f-b6be-fa2fc9afb1db",
+        "d75075aa-1e87-5e75-b934-5b4a37f8842b",
+        "dce02455-853e-5fab-bd40-607124c2b5e8",
+        "df99695f-0fb9-5482-b6d6-2e59cdadedc5",
+        "e075ad76-3608-5da2-9f86-2517f1875c99",
+        "e4adc9a6-91b4-53a9-9c2e-60fa4ebf3837",
+        "e8256fea-8b5d-5699-99fe-d932f8278405",
+        "faed0069-a99f-56c2-bcd8-663da9e96b30",
+        "fc48e6c3-fd55-5c16-9906-be3becdf00ae",
+        "ff1fb4a0-936e-5c6d-96c3-9b11aa77d12f"
+      ],
+      "test_campaign_ids": [
+        "06525ae5-2b20-59ca-8188-8b11dbf45448",
+        "0a5630a0-0a33-5bb7-967c-19f7a10d331a",
+        "4f542895-2126-5cee-b003-391ab1564b43",
+        "8fe022cc-bc0f-5896-8020-d17b76c6a67a",
+        "94efe7ed-8f46-5f75-8104-c458cf126216",
+        "affc5fa5-68a3-51c7-b206-ba4d1a934f2d",
+        "d0be6336-316b-5b87-88f3-9627b03692ca",
+        "e29dee6b-e47d-5af6-8135-3266010a55e4",
+        "f205117b-8225-5db4-b2ed-48918be12488",
+        "fbf64861-75e9-5578-a97f-d362c626e1ea"
       ],
       "baseline_train": {
-        "mae": 0.01655120325468791,
-        "rmse": 0.017233960889651352,
+        "mae": 0.018664217295523696,
+        "rmse": 0.02295358788482151,
         "r2": 0.0
       },
       "baseline_test": {
-        "mae": 0.015605722578708504,
-        "rmse": 0.019543142346257907,
-        "r2": -1.7597247504868236
+        "mae": 0.020635282599044145,
+        "rmse": 0.025918936945301854,
+        "r2": -2.1732913245253727e-05
       },
       "ridge_train": {
-        "mae": 0.00021071502561630212,
-        "rmse": 0.0002293718347133689,
-        "r2": 0.9998228627203306
+        "mae": 0.0052075886223997845,
+        "rmse": 0.006787456431402504,
+        "r2": 0.9125594360605451
       },
       "ridge_test": {
-        "mae": 0.003770918554226125,
-        "rmse": 0.004593680041420331,
-        "r2": 0.8475250628952933
+        "mae": 0.006809909650156008,
+        "rmse": 0.00848934907899156,
+        "r2": 0.8927187433457271
       },
       "selected_model": "ridge",
       "selected_train": {
-        "mae": 0.00021071502561630212,
-        "rmse": 0.0002293718347133689,
-        "r2": 0.9998228627203306
+        "mae": 0.0052075886223997845,
+        "rmse": 0.006787456431402504,
+        "r2": 0.9125594360605451
       },
       "selected_test": {
-        "mae": 0.003770918554226125,
-        "rmse": 0.004593680041420331,
-        "r2": 0.8475250628952933
+        "mae": 0.006809909650156008,
+        "rmse": 0.00848934907899156,
+        "r2": 0.8927187433457271
       },
       "test_predictions": [
         {
-          "creator_id": "f041be86-f29a-5b55-a653-e4f5be5bd3ae",
-          "campaign_id": "35825fea-c4ac-5007-be4d-6ab3c49e48c1",
-          "actual": 0.05906756756756757,
-          "baseline_predicted": 0.06290911420562954,
-          "ridge_predicted": 0.06546185601190387,
-          "selected_predicted": 0.06546185601190387,
-          "xgboost_predicted": 0.06655855476856232
+          "creator_id": "12192fa5-2913-517e-b3ca-c15432413252",
+          "campaign_id": "8fe022cc-bc0f-5896-8020-d17b76c6a67a",
+          "actual": 0.010710631854640693,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.01216895060840311,
+          "selected_predicted": 0.01216895060840311,
+          "xgboost_predicted": 0.015792420133948326
         },
         {
-          "creator_id": "9fc6e21f-96ef-5d75-a72d-573a8dae791a",
-          "campaign_id": "e77e66e3-af76-5c1d-acc7-13ad7217d774",
-          "actual": 0.03553921568627451,
-          "baseline_predicted": 0.06290911420562954,
-          "ridge_predicted": 0.03668676435039046,
-          "selected_predicted": 0.03668676435039046,
-          "xgboost_predicted": 0.046160195022821426
+          "creator_id": "3d98e14a-ca37-5fc6-a4b3-46ebdddfb5c2",
+          "campaign_id": "8fe022cc-bc0f-5896-8020-d17b76c6a67a",
+          "actual": 0.02458534911195739,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.027633959989565887,
+          "selected_predicted": 0.027633959989565887,
+          "xgboost_predicted": 0.03005172125995159
+        },
+        {
+          "creator_id": "fb546dfe-26ba-5144-ba3b-37c206a832ce",
+          "campaign_id": "8fe022cc-bc0f-5896-8020-d17b76c6a67a",
+          "actual": 0.045858585858585856,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.03827180743560774,
+          "selected_predicted": 0.03827180743560774,
+          "xgboost_predicted": 0.036540012806653976
+        },
+        {
+          "creator_id": "b330db46-0b64-5a30-8ece-b944a4335a9b",
+          "campaign_id": "8fe022cc-bc0f-5896-8020-d17b76c6a67a",
+          "actual": 0.04682762939474966,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.044409522605341915,
+          "selected_predicted": 0.044409522605341915,
+          "xgboost_predicted": 0.04209137335419655
+        },
+        {
+          "creator_id": "ab0c967c-0190-58e1-a7b8-1357a9571777",
+          "campaign_id": "8fe022cc-bc0f-5896-8020-d17b76c6a67a",
+          "actual": 0.07157928907644863,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.05857562230511727,
+          "selected_predicted": 0.05857562230511727,
+          "xgboost_predicted": 0.060151778161525726
+        },
+        {
+          "creator_id": "cdeabf14-76f2-5ce1-b12e-16b1e0ff5ef8",
+          "campaign_id": "8fe022cc-bc0f-5896-8020-d17b76c6a67a",
+          "actual": 0.10039485229599299,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.0797431522701341,
+          "selected_predicted": 0.0797431522701341,
+          "xgboost_predicted": 0.0718066394329071
+        },
+        {
+          "creator_id": "a368bf0e-cddf-59f4-af6e-6b6e837c2fd2",
+          "campaign_id": "8fe022cc-bc0f-5896-8020-d17b76c6a67a",
+          "actual": 0.07285192857847489,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.0790980958868116,
+          "selected_predicted": 0.0790980958868116,
+          "xgboost_predicted": 0.08389637619256973
+        },
+        {
+          "creator_id": "b8e01e22-e82c-5745-ac66-62b35946d533",
+          "campaign_id": "8fe022cc-bc0f-5896-8020-d17b76c6a67a",
+          "actual": 0.029988973149958395,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.03860339824709741,
+          "selected_predicted": 0.03860339824709741,
+          "xgboost_predicted": 0.034983135759830475
+        },
+        {
+          "creator_id": "9bd9e85f-6dbb-5879-b6df-2ce0dcb449fb",
+          "campaign_id": "8fe022cc-bc0f-5896-8020-d17b76c6a67a",
+          "actual": 0.03136266485710461,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.04016454651508713,
+          "selected_predicted": 0.04016454651508713,
+          "xgboost_predicted": 0.03543771803379059
+        },
+        {
+          "creator_id": "fdf6f730-6dc3-5081-bdd0-175c04011adf",
+          "campaign_id": "e29dee6b-e47d-5af6-8135-3266010a55e4",
+          "actual": 0.007460245942482416,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.008850872640474454,
+          "selected_predicted": 0.008850872640474454,
+          "xgboost_predicted": 0.014589307829737663
+        },
+        {
+          "creator_id": "a368bf0e-cddf-59f4-af6e-6b6e837c2fd2",
+          "campaign_id": "e29dee6b-e47d-5af6-8135-3266010a55e4",
+          "actual": 0.10121383590398832,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.08024600324873435,
+          "selected_predicted": 0.08024600324873435,
+          "xgboost_predicted": 0.08389637619256973
+        },
+        {
+          "creator_id": "5123c911-70ad-57e4-8b12-a34e7c102319",
+          "campaign_id": "e29dee6b-e47d-5af6-8135-3266010a55e4",
+          "actual": 0.07430296062086807,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.06539979915982162,
+          "selected_predicted": 0.06539979915982162,
+          "xgboost_predicted": 0.06063453108072281
+        },
+        {
+          "creator_id": "8f17feaf-dd3f-56db-b7a1-11aa9158f83a",
+          "campaign_id": "e29dee6b-e47d-5af6-8135-3266010a55e4",
+          "actual": 0.050922978994271166,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.060943731491703984,
+          "selected_predicted": 0.060943731491703984,
+          "xgboost_predicted": 0.06333897262811661
+        },
+        {
+          "creator_id": "7f810459-2ec4-5a0e-ad26-feb7890e39d8",
+          "campaign_id": "e29dee6b-e47d-5af6-8135-3266010a55e4",
+          "actual": 0.017407704924221768,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.022087823266519972,
+          "selected_predicted": 0.022087823266519972,
+          "xgboost_predicted": 0.017717204988002777
+        },
+        {
+          "creator_id": "f4d566a8-f320-5f2b-94a5-ccd615bd66de",
+          "campaign_id": "e29dee6b-e47d-5af6-8135-3266010a55e4",
+          "actual": 0.016895517459618613,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.021882824140441213,
+          "selected_predicted": 0.021882824140441213,
+          "xgboost_predicted": 0.022905416786670685
+        },
+        {
+          "creator_id": "b83682b0-5d30-5cde-9f34-c508478642dc",
+          "campaign_id": "94efe7ed-8f46-5f75-8104-c458cf126216",
+          "actual": 0.01911383688465687,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.02209783943773369,
+          "selected_predicted": 0.02209783943773369,
+          "xgboost_predicted": 0.018595149740576744
+        },
+        {
+          "creator_id": "a5ec1533-47a2-54c1-9a32-4a23852d14d4",
+          "campaign_id": "94efe7ed-8f46-5f75-8104-c458cf126216",
+          "actual": 0.03132370283018868,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.02718816802404069,
+          "selected_predicted": 0.02718816802404069,
+          "xgboost_predicted": 0.029205655679106712
+        },
+        {
+          "creator_id": "cf47fb3c-c04f-507e-84bb-8ee5878de281",
+          "campaign_id": "94efe7ed-8f46-5f75-8104-c458cf126216",
+          "actual": 0.032625981261078754,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.028223194524134805,
+          "selected_predicted": 0.028223194524134805,
+          "xgboost_predicted": 0.025675613433122635
+        },
+        {
+          "creator_id": "8c627726-59fc-5749-abcc-e324fc0f7f7e",
+          "campaign_id": "94efe7ed-8f46-5f75-8104-c458cf126216",
+          "actual": 0.02150778380269372,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.02726906286130886,
+          "selected_predicted": 0.02726906286130886,
+          "xgboost_predicted": 0.025254173204302788
+        },
+        {
+          "creator_id": "1eeeacd0-b12e-5191-a8e8-2f78feb8468e",
+          "campaign_id": "4f542895-2126-5cee-b003-391ab1564b43",
+          "actual": 0.04605678233438486,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.04948719382256642,
+          "selected_predicted": 0.04948719382256642,
+          "xgboost_predicted": 0.04608827084302902
+        },
+        {
+          "creator_id": "2e107c42-b7be-5a92-9f2e-0b22ae56250c",
+          "campaign_id": "4f542895-2126-5cee-b003-391ab1564b43",
+          "actual": 0.028444069944048595,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.0333894429925482,
+          "selected_predicted": 0.0333894429925482,
+          "xgboost_predicted": 0.028734833002090454
+        },
+        {
+          "creator_id": "b83682b0-5d30-5cde-9f34-c508478642dc",
+          "campaign_id": "4f542895-2126-5cee-b003-391ab1564b43",
+          "actual": 0.019760353923257618,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.013469614185812745,
+          "selected_predicted": 0.013469614185812745,
+          "xgboost_predicted": 0.01560052391141653
+        },
+        {
+          "creator_id": "9f138d7a-4479-565d-963e-2fb501868451",
+          "campaign_id": "4f542895-2126-5cee-b003-391ab1564b43",
+          "actual": 0.06555010106843777,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.06742351442554642,
+          "selected_predicted": 0.06742351442554642,
+          "xgboost_predicted": 0.06231587380170822
+        },
+        {
+          "creator_id": "451e4f82-531b-5d06-bd7e-d414fbe337ee",
+          "campaign_id": "4f542895-2126-5cee-b003-391ab1564b43",
+          "actual": 0.05574841375371463,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.04533914899492085,
+          "selected_predicted": 0.04533914899492085,
+          "xgboost_predicted": 0.04209137335419655
+        },
+        {
+          "creator_id": "cf47fb3c-c04f-507e-84bb-8ee5878de281",
+          "campaign_id": "4f542895-2126-5cee-b003-391ab1564b43",
+          "actual": 0.028782656944802632,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.03265026731014884,
+          "selected_predicted": 0.03265026731014884,
+          "xgboost_predicted": 0.03390047326683998
+        },
+        {
+          "creator_id": "89485559-40c9-5364-af84-ef6ea02da5c5",
+          "campaign_id": "4f542895-2126-5cee-b003-391ab1564b43",
+          "actual": 0.11336659212110786,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.10530820488326559,
+          "selected_predicted": 0.10530820488326559,
+          "xgboost_predicted": 0.08541199564933777
+        },
+        {
+          "creator_id": "a5ec1533-47a2-54c1-9a32-4a23852d14d4",
+          "campaign_id": "4f542895-2126-5cee-b003-391ab1564b43",
+          "actual": 0.01595178471600003,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.020116832151455495,
+          "selected_predicted": 0.020116832151455495,
+          "xgboost_predicted": 0.022248880937695503
+        },
+        {
+          "creator_id": "8d56c37e-4a44-5be6-8365-e92f86d66df0",
+          "campaign_id": "4f542895-2126-5cee-b003-391ab1564b43",
+          "actual": 0.021942846660814194,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.022276900357904944,
+          "selected_predicted": 0.022276900357904944,
+          "xgboost_predicted": 0.024347864091396332
+        },
+        {
+          "creator_id": "158d529a-00db-52e0-8668-988a9936f562",
+          "campaign_id": "affc5fa5-68a3-51c7-b206-ba4d1a934f2d",
+          "actual": 0.0724562674671359,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.09388494807899134,
+          "selected_predicted": 0.09388494807899134,
+          "xgboost_predicted": 0.08576932549476624
+        },
+        {
+          "creator_id": "f1f54b58-6969-5883-aea1-4d7d5bc14dc8",
+          "campaign_id": "affc5fa5-68a3-51c7-b206-ba4d1a934f2d",
+          "actual": 0.015260027436187077,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.011075129237007778,
+          "selected_predicted": 0.011075129237007778,
+          "xgboost_predicted": 0.018235743045806885
+        },
+        {
+          "creator_id": "94ed4c7a-5ce9-5569-a0c9-479e9a646dbf",
+          "campaign_id": "affc5fa5-68a3-51c7-b206-ba4d1a934f2d",
+          "actual": 0.025478761947482834,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.03764359540690738,
+          "selected_predicted": 0.03764359540690738,
+          "xgboost_predicted": 0.03005172125995159
+        },
+        {
+          "creator_id": "87ae290b-aa60-5917-af91-6a8f03c7d648",
+          "campaign_id": "affc5fa5-68a3-51c7-b206-ba4d1a934f2d",
+          "actual": 0.023101914928658054,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.022767463798405357,
+          "selected_predicted": 0.022767463798405357,
+          "xgboost_predicted": 0.022483188658952713
+        },
+        {
+          "creator_id": "4ced7ee8-904f-5a82-be00-3db6e63bcb72",
+          "campaign_id": "fbf64861-75e9-5578-a97f-d362c626e1ea",
+          "actual": 0.00862788787814706,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.0128381076933703,
+          "selected_predicted": 0.0128381076933703,
+          "xgboost_predicted": 0.017262624576687813
+        },
+        {
+          "creator_id": "82a46f76-dcec-5efc-a5ce-02d53f4d23b3",
+          "campaign_id": "fbf64861-75e9-5578-a97f-d362c626e1ea",
+          "actual": 0.05565174375463765,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.05060023545256968,
+          "selected_predicted": 0.05060023545256968,
+          "xgboost_predicted": 0.04906916245818138
+        },
+        {
+          "creator_id": "a66b8d1b-d10f-576a-915a-e660a96f5995",
+          "campaign_id": "fbf64861-75e9-5578-a97f-d362c626e1ea",
+          "actual": 0.03351394742123219,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.047445389885188094,
+          "selected_predicted": 0.047445389885188094,
+          "xgboost_predicted": 0.048138927668333054
+        },
+        {
+          "creator_id": "25912915-cd6f-5148-b2b3-65bf24931f7a",
+          "campaign_id": "fbf64861-75e9-5578-a97f-d362c626e1ea",
+          "actual": 0.047764227642276426,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.06198184991624609,
+          "selected_predicted": 0.06198184991624609,
+          "xgboost_predicted": 0.06373236328363419
+        },
+        {
+          "creator_id": "d4178966-1ab5-5d1c-8480-1f069fdebdf5",
+          "campaign_id": "fbf64861-75e9-5578-a97f-d362c626e1ea",
+          "actual": 0.027781518984242037,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.027825727121585937,
+          "selected_predicted": 0.027825727121585937,
+          "xgboost_predicted": 0.02971526049077511
+        },
+        {
+          "creator_id": "8fab56eb-1118-5834-b135-b6822b4d1e0a",
+          "campaign_id": "fbf64861-75e9-5578-a97f-d362c626e1ea",
+          "actual": 0.09712453454695905,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.09410325250314153,
+          "selected_predicted": 0.09410325250314153,
+          "xgboost_predicted": 0.08266402035951614
+        },
+        {
+          "creator_id": "acc7fec6-93c2-5624-9faf-f4eb825ba35a",
+          "campaign_id": "fbf64861-75e9-5578-a97f-d362c626e1ea",
+          "actual": 0.0519774011299435,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.06535436205671377,
+          "selected_predicted": 0.06535436205671377,
+          "xgboost_predicted": 0.06255662441253662
+        },
+        {
+          "creator_id": "adefd7f0-1710-5555-b9b4-2cfdf3670605",
+          "campaign_id": "0a5630a0-0a33-5bb7-967c-19f7a10d331a",
+          "actual": 0.010151395816924827,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.015959086945878935,
+          "selected_predicted": 0.015959086945878935,
+          "xgboost_predicted": 0.018235743045806885
+        },
+        {
+          "creator_id": "32475674-8f64-51fb-8e7d-01eed3f73dd2",
+          "campaign_id": "0a5630a0-0a33-5bb7-967c-19f7a10d331a",
+          "actual": 0.08230535894843276,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.0914198771543609,
+          "selected_predicted": 0.0914198771543609,
+          "xgboost_predicted": 0.0845298171043396
+        },
+        {
+          "creator_id": "2acbdf10-ee90-59b8-b786-f3d6af23ec28",
+          "campaign_id": "0a5630a0-0a33-5bb7-967c-19f7a10d331a",
+          "actual": 0.06367391473774453,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.05997577061734634,
+          "selected_predicted": 0.05997577061734634,
+          "xgboost_predicted": 0.05558645725250244
+        },
+        {
+          "creator_id": "3276a7e6-6e4e-5635-82c8-687e270be165",
+          "campaign_id": "0a5630a0-0a33-5bb7-967c-19f7a10d331a",
+          "actual": 0.07847648261758691,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.06625505106217723,
+          "selected_predicted": 0.06625505106217723,
+          "xgboost_predicted": 0.06360223144292831
+        },
+        {
+          "creator_id": "2100ea09-f8d6-50e0-9e23-ec9167b36b74",
+          "campaign_id": "0a5630a0-0a33-5bb7-967c-19f7a10d331a",
+          "actual": 0.029699453956227712,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.025076325052400178,
+          "selected_predicted": 0.025076325052400178,
+          "xgboost_predicted": 0.025164462625980377
+        },
+        {
+          "creator_id": "1e41ca65-ca2e-5e9c-aacc-37d4aff416d3",
+          "campaign_id": "0a5630a0-0a33-5bb7-967c-19f7a10d331a",
+          "actual": 0.04765369940604964,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.03448909959548035,
+          "selected_predicted": 0.03448909959548035,
+          "xgboost_predicted": 0.03937425836920738
+        },
+        {
+          "creator_id": "caf9f785-df8a-5d11-9089-367c787ab51f",
+          "campaign_id": "06525ae5-2b20-59ca-8188-8b11dbf45448",
+          "actual": 0.03508702920641164,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.04244908151081927,
+          "selected_predicted": 0.04244908151081927,
+          "xgboost_predicted": 0.04047587513923645
+        },
+        {
+          "creator_id": "ee775504-738b-559b-a81b-e1437b950dd5",
+          "campaign_id": "06525ae5-2b20-59ca-8188-8b11dbf45448",
+          "actual": 0.008354108533903615,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.009329984843694676,
+          "selected_predicted": 0.009329984843694676,
+          "xgboost_predicted": 0.014194939285516739
+        },
+        {
+          "creator_id": "888fc95f-1349-5686-b8e7-f8b9ef144e52",
+          "campaign_id": "06525ae5-2b20-59ca-8188-8b11dbf45448",
+          "actual": 0.02308028691340917,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.02711636767034832,
+          "selected_predicted": 0.02711636767034832,
+          "xgboost_predicted": 0.035293098539114
+        },
+        {
+          "creator_id": "f235a751-6b47-5173-beab-f1553ab537e1",
+          "campaign_id": "06525ae5-2b20-59ca-8188-8b11dbf45448",
+          "actual": 0.039467885865374024,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.04289183984784591,
+          "selected_predicted": 0.04289183984784591,
+          "xgboost_predicted": 0.037410859018564224
+        },
+        {
+          "creator_id": "a864fdc2-8c9d-5a65-9970-eadfe645170d",
+          "campaign_id": "06525ae5-2b20-59ca-8188-8b11dbf45448",
+          "actual": 0.03862774885326175,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.044681637998076375,
+          "selected_predicted": 0.044681637998076375,
+          "xgboost_predicted": 0.045167312026023865
+        },
+        {
+          "creator_id": "32475674-8f64-51fb-8e7d-01eed3f73dd2",
+          "campaign_id": "06525ae5-2b20-59ca-8188-8b11dbf45448",
+          "actual": 0.10136837088978147,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.08728969944129697,
+          "selected_predicted": 0.08728969944129697,
+          "xgboost_predicted": 0.08386731892824173
+        },
+        {
+          "creator_id": "b8e01e22-e82c-5745-ac66-62b35946d533",
+          "campaign_id": "d0be6336-316b-5b87-88f3-9627b03692ca",
+          "actual": 0.05120974564322373,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.04911576729198742,
+          "selected_predicted": 0.04911576729198742,
+          "xgboost_predicted": 0.041931312531232834
+        },
+        {
+          "creator_id": "10664360-5089-5792-a02c-69c371f065fa",
+          "campaign_id": "d0be6336-316b-5b87-88f3-9627b03692ca",
+          "actual": 0.03995680345572354,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.0548540845973093,
+          "selected_predicted": 0.0548540845973093,
+          "xgboost_predicted": 0.05144694447517395
+        },
+        {
+          "creator_id": "98a825c9-798e-5759-a4b9-e857f8e9fa1a",
+          "campaign_id": "d0be6336-316b-5b87-88f3-9627b03692ca",
+          "actual": 0.04064487574585273,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.04156868147454782,
+          "selected_predicted": 0.04156868147454782,
+          "xgboost_predicted": 0.03662540763616562
+        },
+        {
+          "creator_id": "f9dc2eb2-8e72-50e8-ae25-93db13478863",
+          "campaign_id": "d0be6336-316b-5b87-88f3-9627b03692ca",
+          "actual": 0.024892799140056317,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.0247753848472858,
+          "selected_predicted": 0.0247753848472858,
+          "xgboost_predicted": 0.023094944655895233
+        },
+        {
+          "creator_id": "1c2616ce-4a3b-5aca-a637-efa745dadf5b",
+          "campaign_id": "d0be6336-316b-5b87-88f3-9627b03692ca",
+          "actual": 0.02474367737525632,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.0356174299314183,
+          "selected_predicted": 0.0356174299314183,
+          "xgboost_predicted": 0.031000198796391487
+        },
+        {
+          "creator_id": "db666ace-9bc6-508c-99c8-d5e5e99ecc5d",
+          "campaign_id": "d0be6336-316b-5b87-88f3-9627b03692ca",
+          "actual": 0.012466439359138262,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.020871430217459377,
+          "selected_predicted": 0.020871430217459377,
+          "xgboost_predicted": 0.016514094546437263
+        },
+        {
+          "creator_id": "7a032160-ffdd-5108-8db5-d22f5eaddc7b",
+          "campaign_id": "d0be6336-316b-5b87-88f3-9627b03692ca",
+          "actual": 0.01926691993019354,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.020852891979616706,
+          "selected_predicted": 0.020852891979616706,
+          "xgboost_predicted": 0.01993074268102646
+        },
+        {
+          "creator_id": "ba2f2ea3-a235-5b2b-a332-8fc071d9900b",
+          "campaign_id": "d0be6336-316b-5b87-88f3-9627b03692ca",
+          "actual": 0.041979835013748856,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.05576462066224593,
+          "selected_predicted": 0.05576462066224593,
+          "xgboost_predicted": 0.055520907044410706
+        },
+        {
+          "creator_id": "7562983c-3b06-593e-abcb-53994a50fce1",
+          "campaign_id": "d0be6336-316b-5b87-88f3-9627b03692ca",
+          "actual": 0.07753705815279362,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.066505251831546,
+          "selected_predicted": 0.066505251831546,
+          "xgboost_predicted": 0.05743648111820221
+        },
+        {
+          "creator_id": "888fc95f-1349-5686-b8e7-f8b9ef144e52",
+          "campaign_id": "d0be6336-316b-5b87-88f3-9627b03692ca",
+          "actual": 0.02558723865286646,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.027531292045703953,
+          "selected_predicted": 0.027531292045703953,
+          "xgboost_predicted": 0.035293098539114
+        },
+        {
+          "creator_id": "5a8817f6-6510-58e5-9dd9-9b310808b2c5",
+          "campaign_id": "f205117b-8225-5db4-b2ed-48918be12488",
+          "actual": 0.019217957975063902,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.013582313621359823,
+          "selected_predicted": 0.013582313621359823,
+          "xgboost_predicted": 0.01993074268102646
+        },
+        {
+          "creator_id": "c3d666c7-9a24-5039-beb1-4b7a29d77b35",
+          "campaign_id": "f205117b-8225-5db4-b2ed-48918be12488",
+          "actual": 0.01883780021222948,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.011233953873959243,
+          "selected_predicted": 0.011233953873959243,
+          "xgboost_predicted": 0.01803326979279518
+        },
+        {
+          "creator_id": "9bd9e85f-6dbb-5879-b6df-2ce0dcb449fb",
+          "campaign_id": "f205117b-8225-5db4-b2ed-48918be12488",
+          "actual": 0.02233226359317667,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.02501059278807989,
+          "selected_predicted": 0.02501059278807989,
+          "xgboost_predicted": 0.03005172125995159
+        },
+        {
+          "creator_id": "f9dc2eb2-8e72-50e8-ae25-93db13478863",
+          "campaign_id": "f205117b-8225-5db4-b2ed-48918be12488",
+          "actual": 0.03760535428101672,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.030708127937092766,
+          "selected_predicted": 0.030708127937092766,
+          "xgboost_predicted": 0.03005172125995159
+        },
+        {
+          "creator_id": "7bf5b050-5dad-5e19-a612-e9815411d583",
+          "campaign_id": "f205117b-8225-5db4-b2ed-48918be12488",
+          "actual": 0.044568806739540306,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.0413837277210673,
+          "selected_predicted": 0.0413837277210673,
+          "xgboost_predicted": 0.040461111813783646
+        },
+        {
+          "creator_id": "ba2f2ea3-a235-5b2b-a332-8fc071d9900b",
+          "campaign_id": "f205117b-8225-5db4-b2ed-48918be12488",
+          "actual": 0.04495073891625616,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.052789846347600276,
+          "selected_predicted": 0.052789846347600276,
+          "xgboost_predicted": 0.055520907044410706
+        },
+        {
+          "creator_id": "d45814be-6b59-5434-8667-3e6d8b7703d4",
+          "campaign_id": "f205117b-8225-5db4-b2ed-48918be12488",
+          "actual": 0.007684003927613554,
+          "baseline_predicted": 0.04065423477036008,
+          "ridge_predicted": 0.004070724094054387,
+          "selected_predicted": 0.004070724094054387,
+          "xgboost_predicted": 0.014397412538528442
         }
       ],
       "xgboost_train": {
-        "mae": 0.0032030584651511172,
-        "rmse": 0.004025849332657586,
-        "r2": 0.945431146570938
+        "mae": 0.005719230441036205,
+        "rmse": 0.007563954183422681,
+        "r2": 0.8914083031968838
       },
       "xgboost_test": {
-        "mae": 0.009055983268770832,
-        "rmse": 0.0091902146686795,
-        "r2": 0.3897211912978584
+        "mae": 0.007750538520207885,
+        "rmse": 0.00980393030542745,
+        "r2": 0.8569211309699625
       }
     },
     "campaign_group_cv": {
-      "n_splits": 2,
+      "n_splits": 5,
+      "campaign_overlap_count": 0,
       "folds": [
         {
           "fold": 1,
+          "held_out_campaign_count": 13,
           "held_out_campaigns": [
-            "e77e66e3-af76-5c1d-acc7-13ad7217d774"
+            "13a35dde-5872-5983-b0c8-c81e0e3a1c50",
+            "26df12ef-9250-5c11-941b-350e83f14b0d",
+            "33aa9e43-8459-5b09-846d-9b84d09a4332",
+            "3edce881-178a-5efa-943f-d24520c66a1e",
+            "5eb8102b-e599-5da8-88c1-7aabc42899ea",
+            "6616f5ec-ce8a-566c-add0-4b1ed2c0852b",
+            "69d12a31-ef3f-517f-bbb2-46240f9366a5",
+            "6f9ca61b-684b-5223-b1ae-8c0ecdd6d07f",
+            "b7546848-1561-5b6f-be0e-cc45f3a9eed9",
+            "cf417a86-de63-5c65-afee-968458c09495",
+            "d381b57a-add7-53b1-9226-79aadb7d8f09",
+            "d75075aa-1e87-5e75-b934-5b4a37f8842b",
+            "e4adc9a6-91b4-53a9-9c2e-60fa4ebf3837"
           ],
-          "n_train": 4,
-          "n_test": 4,
+          "campaign_overlap_count": 0,
+          "n_train": 358,
+          "n_test": 91,
           "baseline": {
-            "mae": 0.021333022663984944,
-            "rmse": 0.02282004280820689,
-            "r2": -0.8178214538165816
+            "mae": 0.01980400446073272,
+            "rmse": 0.024615530936788067,
+            "r2": -0.000665156963788327
           },
           "ridge": {
-            "mae": 0.0036578666600285414,
-            "rmse": 0.005095669215015557,
-            "r2": 0.9093598175236071
+            "mae": 0.006478101307473019,
+            "rmse": 0.008199811869022525,
+            "r2": 0.8889603358693765
           },
           "xgboost": {
-            "mae": 0.011464910935199031,
-            "rmse": 0.012431091864342235,
-            "r2": 0.46056780022909116
+            "mae": 0.007013844955973978,
+            "rmse": 0.009326226956623992,
+            "r2": 0.8563577091807798
           }
         },
         {
           "fold": 2,
+          "held_out_campaign_count": 13,
           "held_out_campaigns": [
-            "35825fea-c4ac-5007-be4d-6ab3c49e48c1"
+            "0726cb8e-e3e0-5081-bb71-e07c9fb34a68",
+            "0e44e68b-0083-5f60-996f-d3736a360f1f",
+            "22899958-2ff4-5c3e-8d30-05b24d771116",
+            "51492370-0934-5e5d-b459-00faf5242110",
+            "604787a1-0a10-5da3-a810-c509dad70994",
+            "6190f01f-338a-5de2-99bc-2d0178726460",
+            "61aa4df6-a869-59e0-a9af-00c3ddfc08e6",
+            "9b52b00c-9879-5bb7-b84a-216d79087288",
+            "9b5dc32f-3ce7-5a64-b893-8b49baee566b",
+            "a328501c-e1fb-5580-82af-9ba2862f2a35",
+            "b6397e16-2a08-5fc9-8b22-aaf28250d82e",
+            "bd969710-79f7-5e86-b5b5-f2246c6da635",
+            "e8256fea-8b5d-5699-99fe-d932f8278405"
           ],
-          "n_train": 4,
-          "n_test": 4,
+          "campaign_overlap_count": 0,
+          "n_train": 358,
+          "n_test": 91,
           "baseline": {
-            "mae": 0.017029017913249057,
-            "rmse": 0.020897575528662726,
-            "r2": -1.1573745494931975
+            "mae": 0.01589799792643349,
+            "rmse": 0.020246480683912955,
+            "r2": -0.02139647632386721
           },
           "ridge": {
-            "mae": 0.007576787538695687,
-            "rmse": 0.009475867260908776,
-            "r2": 0.5564202816183339
+            "mae": 0.005944218715998405,
+            "rmse": 0.007472205548857629,
+            "r2": 0.8608789366021707
           },
           "xgboost": {
-            "mae": 0.007594304508649358,
-            "rmse": 0.008685465103570945,
-            "r2": 0.6273338871643908
+            "mae": 0.005863181235492016,
+            "rmse": 0.007709504773419363,
+            "r2": 0.8519023280336393
+          }
+        },
+        {
+          "fold": 3,
+          "held_out_campaign_count": 12,
+          "held_out_campaigns": [
+            "00b62024-0adf-5739-afe8-564fe9948038",
+            "1acf3922-6dae-5bd8-894b-dac63b3e1910",
+            "5006994e-2b83-541c-b436-0fbb838e865d",
+            "56d3abb5-98d5-50e6-9b4e-b888fd24e142",
+            "59ffd088-28c0-591b-aa36-c72690b8b423",
+            "70509742-dd4b-52a4-8ed3-9cb4c389c9ec",
+            "8591106b-9d0c-566c-a756-55ae79400a2a",
+            "93f105b6-aa95-5d80-94ef-256301980cad",
+            "99a45c17-0986-5122-99b1-07894f569c93",
+            "9e71a644-b0f3-553d-820a-77f0883b9b22",
+            "e075ad76-3608-5da2-9f86-2517f1875c99",
+            "ff1fb4a0-936e-5c6d-96c3-9b11aa77d12f"
+          ],
+          "campaign_overlap_count": 0,
+          "n_train": 362,
+          "n_test": 87,
+          "baseline": {
+            "mae": 0.018586507764127725,
+            "rmse": 0.0235175307432355,
+            "r2": -0.011623645909357938
+          },
+          "ridge": {
+            "mae": 0.006938372788296601,
+            "rmse": 0.008916543145326125,
+            "r2": 0.854578519431793
+          },
+          "xgboost": {
+            "mae": 0.0069627871668837375,
+            "rmse": 0.009241485830170992,
+            "r2": 0.8437862941969776
+          }
+        },
+        {
+          "fold": 4,
+          "held_out_campaign_count": 13,
+          "held_out_campaigns": [
+            "195ce478-f97d-5b0c-9adb-2294240b25b6",
+            "4bcef1e9-d1c8-5529-92ab-5591023f1429",
+            "4bf78e0e-9d49-5709-a6fb-9ac8921737c4",
+            "514789ac-aaec-56e6-8b33-70666d2429bd",
+            "55bf37cc-0e8a-5353-836f-58872de0ac05",
+            "5e16fddc-1e8c-5df7-95f7-b64619dd98c6",
+            "6d89e620-7a46-505d-a573-87e41fc61e49",
+            "7ef94b02-1552-5dbe-afa7-eec12c47f645",
+            "88a86049-2f7c-5d56-b3e7-6140ec12dba7",
+            "95d4a1d6-b037-5a3d-ae5f-4862070f7f33",
+            "d68bb172-6cad-558f-b6be-fa2fc9afb1db",
+            "df99695f-0fb9-5482-b6d6-2e59cdadedc5",
+            "faed0069-a99f-56c2-bcd8-663da9e96b30"
+          ],
+          "campaign_overlap_count": 0,
+          "n_train": 359,
+          "n_test": 90,
+          "baseline": {
+            "mae": 0.01987405325946244,
+            "rmse": 0.022849307372409727,
+            "r2": -0.076667046884912
+          },
+          "ridge": {
+            "mae": 0.005534790594307373,
+            "rmse": 0.007164799118489337,
+            "r2": 0.8941371996338153
+          },
+          "xgboost": {
+            "mae": 0.005999804472567627,
+            "rmse": 0.007816373984777176,
+            "r2": 0.8740071202779747
+          }
+        },
+        {
+          "fold": 5,
+          "held_out_campaign_count": 13,
+          "held_out_campaigns": [
+            "2621f6e2-0968-5760-b21a-b98e82c6197c",
+            "2ecc8b0e-8924-5504-bb17-30f3f9fb69bd",
+            "3311a70d-11ec-54ed-9841-d9ded4e78ad5",
+            "3347673b-47c7-5cc7-ab17-654451a88a09",
+            "440cc967-727c-5455-b9ee-28b21fdcfd5e",
+            "565641e8-7410-558e-bc88-a9d3445bfd75",
+            "6f978612-d3c0-51f1-8802-3fdf7227650f",
+            "77b7f1ca-4cbb-52db-9145-549d6b1e3d34",
+            "7aa6e714-92bb-55e6-bbe1-890db585a853",
+            "aeb49fb3-ace2-5ad3-affd-a71fd8306e82",
+            "c792d7e0-113a-5128-8ebb-86cb511ff8b5",
+            "dce02455-853e-5fab-bd40-607124c2b5e8",
+            "fc48e6c3-fd55-5c16-9906-be3becdf00ae"
+          ],
+          "campaign_overlap_count": 0,
+          "n_train": 359,
+          "n_test": 90,
+          "baseline": {
+            "mae": 0.019687295673487672,
+            "rmse": 0.02375133514716308,
+            "r2": -0.0031231845600940833
+          },
+          "ridge": {
+            "mae": 0.005519138710870417,
+            "rmse": 0.007049332862828972,
+            "r2": 0.9116362275964573
+          },
+          "xgboost": {
+            "mae": 0.00600067582688538,
+            "rmse": 0.008005428233267227,
+            "r2": 0.8860413359293963
           }
         }
       ],
       "overall_baseline": {
-        "mae": 0.019181020288617,
-        "rmse": 0.02187993392065614,
-        "r2": -0.5798703100369074
+        "mae": 0.01876710422422438,
+        "rmse": 0.023038594730586677,
+        "r2": -0.007420561382146307
       },
       "overall_ridge": {
-        "mae": 0.005617327099362114,
-        "rmse": 0.0076078218004636535,
-        "r2": 0.8089926459678605
+        "mae": 0.0060777799380483406,
+        "rmse": 0.0077845175357158635,
+        "r2": 0.8849829451643474
       },
       "overall_xgboost": {
-        "mae": 0.009529607721924195,
-        "rmse": 0.010723090715951823,
-        "r2": 0.6205370438777507
+        "mae": 0.006364398872813053,
+        "rmse": 0.00844482093950008,
+        "r2": 0.8646433083417889
       }
     },
     "model_comparison": {
@@ -368,61 +1483,370 @@
       "selection_criterion": "lowest_campaign_group_cv_rmse",
       "xgboost_available": true,
       "xgboost_version": "3.5.0",
-      "reliable_cv": false,
-      "sample_size_warning": "Dataset is too small/sparse for reliable CV (8 rows, 6 train, 86 encoded features); metrics are pipeline-validation checks only.",
+      "reliable_cv": true,
+      "sample_size_warning": null,
       "candidates": {
         "baseline_mean": {
           "algorithm": "DummyRegressor(strategy='mean')",
           "holdout_test": {
-            "mae": 0.015605722578708504,
-            "rmse": 0.019543142346257907,
-            "r2": -1.7597247504868236
+            "mae": 0.020635282599044145,
+            "rmse": 0.025918936945301854,
+            "r2": -2.1732913245253727e-05
           },
           "campaign_group_cv": {
-            "mae": 0.019181020288617,
-            "rmse": 0.02187993392065614,
-            "r2": -0.5798703100369074
+            "mae": 0.01876710422422438,
+            "rmse": 0.023038594730586677,
+            "r2": -0.007420561382146307
           }
         },
         "ridge": {
           "algorithm": "StandardScaler + Ridge",
           "holdout_test": {
-            "mae": 0.003770918554226125,
-            "rmse": 0.004593680041420331,
-            "r2": 0.8475250628952933
+            "mae": 0.006809909650156008,
+            "rmse": 0.00848934907899156,
+            "r2": 0.8927187433457271
           },
           "campaign_group_cv": {
-            "mae": 0.005617327099362114,
-            "rmse": 0.0076078218004636535,
-            "r2": 0.8089926459678605
+            "mae": 0.0060777799380483406,
+            "rmse": 0.0077845175357158635,
+            "r2": 0.8849829451643474
           }
         },
         "xgboost": {
           "algorithm": "XGBRegressor(n_estimators=50, max_depth=2, learning_rate=0.05)",
           "holdout_test": {
-            "mae": 0.009055983268770832,
-            "rmse": 0.0091902146686795,
-            "r2": 0.3897211912978584
+            "mae": 0.007750538520207885,
+            "rmse": 0.00980393030542745,
+            "r2": 0.8569211309699625
           },
           "campaign_group_cv": {
-            "mae": 0.009529607721924195,
-            "rmse": 0.010723090715951823,
-            "r2": 0.6205370438777507
+            "mae": 0.006364398872813053,
+            "rmse": 0.00844482093950008,
+            "r2": 0.8646433083417889
           }
         }
       }
     },
     "uncertainty": {
       "method": "out_of_fold_residual_std_error",
-      "residual_std_error": 0.00813310361056133,
+      "residual_std_error": 0.007793200770468561,
       "z_score": 1.96,
-      "n_residuals": 8,
-      "note": "Symmetric +/- 1.96 * residual_std_error interval clipped to [0, 1]. Computed from validation residuals (out_of_fold_residual_std_error); approximate and preliminary due to small synthetic sample size."
+      "n_residuals": 449,
+      "note": "Symmetric +/- 1.96 * residual_std_error interval clipped to [0, 1]. Computed from validation residuals (out_of_fold_residual_std_error); from calibrated synthetic data (preliminary demonstration estimate)."
+    },
+    "residual_diagnostics": {
+      "oof_validation": {
+        "n_residuals": 449,
+        "mean": 0.00022162124730198873,
+        "std": 0.007781362174234798,
+        "mae": 0.0060777799380483406,
+        "rmse": 0.0077845175357158635,
+        "min": -0.019302703652639988,
+        "p05": -0.012133045801571336,
+        "median": -0.00017921117353709298,
+        "p95": 0.01345758832129724,
+        "max": 0.027243069334813033,
+        "within_interval_pct": 95.54565701559021
+      },
+      "temporal_holdout": {
+        "n_residuals": 68,
+        "mean": -0.0007103699510312743,
+        "std": 0.008459575776458693,
+        "mae": 0.006809909650156008,
+        "rmse": 0.00848934907899156,
+        "min": -0.021428680611855433,
+        "p05": -0.013880112578545314,
+        "median": -0.001522145401592791,
+        "p95": 0.013108273246836014,
+        "max": 0.020967832655253968,
+        "within_interval_pct": 95.58823529411765
+      }
+    },
+    "feature_importance": {
+      "winner_model": "ridge",
+      "top_features": [
+        {
+          "feature": "engagement_rate",
+          "importance": 0.019914,
+          "coefficient": 0.019914,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "audience_authenticity_score",
+          "importance": 0.004292,
+          "coefficient": 0.004292,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "tier=nano",
+          "importance": 0.001158,
+          "coefficient": 0.001158,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "avg_views",
+          "importance": 0.001052,
+          "coefficient": -0.001052,
+          "direction": "negative",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "campaign_target_category=travel",
+          "importance": 0.001035,
+          "coefficient": 0.001035,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "historical_avg_ctr",
+          "importance": 0.001014,
+          "coefficient": 0.001014,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "historical_avg_conversion_rate",
+          "importance": 0.001005,
+          "coefficient": 0.001005,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "followers",
+          "importance": 0.000991,
+          "coefficient": 0.000991,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "engagement_volatility",
+          "importance": 0.000948,
+          "coefficient": 0.000948,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "campaign_target_category=food",
+          "importance": 0.000859,
+          "coefficient": -0.000859,
+          "direction": "negative",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "campaign_target_category=fashion",
+          "importance": 0.000801,
+          "coefficient": -0.000801,
+          "direction": "negative",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "country_code=us",
+          "importance": 0.00077,
+          "coefficient": 0.00077,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "avg_comments",
+          "importance": 0.000769,
+          "coefficient": 0.000769,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "avg_shares",
+          "importance": 0.000713,
+          "coefficient": 0.000713,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "platform=x",
+          "importance": 0.000707,
+          "coefficient": -0.000707,
+          "direction": "negative",
+          "metric": "ridge_abs_standardized_coef"
+        }
+      ],
+      "ridge_top_features": [
+        {
+          "feature": "engagement_rate",
+          "importance": 0.019914,
+          "coefficient": 0.019914,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "audience_authenticity_score",
+          "importance": 0.004292,
+          "coefficient": 0.004292,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "tier=nano",
+          "importance": 0.001158,
+          "coefficient": 0.001158,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "avg_views",
+          "importance": 0.001052,
+          "coefficient": -0.001052,
+          "direction": "negative",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "campaign_target_category=travel",
+          "importance": 0.001035,
+          "coefficient": 0.001035,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "historical_avg_ctr",
+          "importance": 0.001014,
+          "coefficient": 0.001014,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "historical_avg_conversion_rate",
+          "importance": 0.001005,
+          "coefficient": 0.001005,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "followers",
+          "importance": 0.000991,
+          "coefficient": 0.000991,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "engagement_volatility",
+          "importance": 0.000948,
+          "coefficient": 0.000948,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "campaign_target_category=food",
+          "importance": 0.000859,
+          "coefficient": -0.000859,
+          "direction": "negative",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "campaign_target_category=fashion",
+          "importance": 0.000801,
+          "coefficient": -0.000801,
+          "direction": "negative",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "country_code=us",
+          "importance": 0.00077,
+          "coefficient": 0.00077,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "avg_comments",
+          "importance": 0.000769,
+          "coefficient": 0.000769,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "avg_shares",
+          "importance": 0.000713,
+          "coefficient": 0.000713,
+          "direction": "positive",
+          "metric": "ridge_abs_standardized_coef"
+        },
+        {
+          "feature": "platform=x",
+          "importance": 0.000707,
+          "coefficient": -0.000707,
+          "direction": "negative",
+          "metric": "ridge_abs_standardized_coef"
+        }
+      ],
+      "xgboost_top_features": [
+        {
+          "feature": "estimated_fee_usd",
+          "importance": 0.312462,
+          "direction": "positive",
+          "metric": "xgb_gain_importance"
+        },
+        {
+          "feature": "followers",
+          "importance": 0.261747,
+          "direction": "positive",
+          "metric": "xgb_gain_importance"
+        },
+        {
+          "feature": "engagement_rate",
+          "importance": 0.246966,
+          "direction": "positive",
+          "metric": "xgb_gain_importance"
+        },
+        {
+          "feature": "tier=mega",
+          "importance": 0.045874,
+          "direction": "positive",
+          "metric": "xgb_gain_importance"
+        },
+        {
+          "feature": "historical_avg_engagement_rate",
+          "importance": 0.037121,
+          "direction": "positive",
+          "metric": "xgb_gain_importance"
+        },
+        {
+          "feature": "avg_shares",
+          "importance": 0.02909,
+          "direction": "positive",
+          "metric": "xgb_gain_importance"
+        },
+        {
+          "feature": "audience_authenticity_score",
+          "importance": 0.02752,
+          "direction": "positive",
+          "metric": "xgb_gain_importance"
+        },
+        {
+          "feature": "avg_comments",
+          "importance": 0.019593,
+          "direction": "positive",
+          "metric": "xgb_gain_importance"
+        },
+        {
+          "feature": "deliverables_count",
+          "importance": 0.013388,
+          "direction": "positive",
+          "metric": "xgb_gain_importance"
+        },
+        {
+          "feature": "posts_last_30d",
+          "importance": 0.00624,
+          "direction": "positive",
+          "metric": "xgb_gain_importance"
+        }
+      ]
     },
     "limitations": [
-      "Preliminary pipeline-validation result only; not reliable for real-world accuracy claims.",
-      "Trained on a very small synthetic fixture where outcomes are deterministically derived.",
-      "Uncertainty bounds are symmetric residual standard error approximations from a tiny validation set."
+      "Demonstration model trained exclusively on calibrated synthetic data (not real-world social metrics).",
+      "Real-world predictive accuracy has NOT been established; outputs are preliminary decision-support estimates only.",
+      "Symmetric +/- 1.96 * residual_std_error intervals assume homoscedastic residuals and are approximate.",
+      "Campaign impressions use a deterministic pre-campaign heuristic (avg_views * deliverables_count * 2); the synthetic generator uses 1.35 * match_bonus * lognormal noise.",
+      "Conversions, attributed revenue, EMV, and ROI are NOT predicted by ML."
     ]
   }
 }

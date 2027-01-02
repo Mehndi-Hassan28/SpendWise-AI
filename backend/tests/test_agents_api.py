@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -16,6 +17,7 @@ from app.core.rate_limit import rate_limiter
 from app.db.base import Base
 from app.db.dependencies import get_db
 from app.main import create_app
+from app.ml.creator_model import DEFAULT_MODEL_PATH, load_creator_model
 
 
 def _sample_request(*, max_risk_score: float = 0.75, budget: float = 10000.0):
@@ -104,12 +106,43 @@ def test_agent_analyze_success_validation_and_infeasible(client: TestClient) -> 
     assert body["recommendation"] is not None
     assert body["recommendation"]["is_synthetic"] is True
     assert body["errors"] == []
+    assert body["campaign_prediction"]["creator_model_version"] == load_creator_model(
+        DEFAULT_MODEL_PATH
+    )["model_version"]
+    assert body["allocation_plan"]["allocation_breakdown"]
+    assert all(
+        item["predicted_engagement_rate"] is not None
+        for item in body["allocation_plan"]["allocation_breakdown"]
+    )
 
     # Impossible budget (< creator fee) -> workflow fails safely with status="failed".
     infeasible = client.post("/api/v1/agents/analyze", json=_sample_request(budget=100.0))
     assert infeasible.status_code == 200
     assert infeasible.json()["status"] == "failed"
     assert len(infeasible.json()["errors"]) >= 1
+
+
+def test_agent_route_uses_canonical_m8_bundle_directly() -> None:
+    from app.api.v1.agents import analyze_campaign
+    from app.agents.workflow import CampaignAnalysisRequest
+
+    payload = CampaignAnalysisRequest.model_validate(_sample_request())
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace()),
+        state=SimpleNamespace(request_id="m9-direct-integration"),
+    )
+    result = analyze_campaign(payload, request=request, db=None)
+
+    assert result.status == "completed"
+    assert result.campaign_prediction is not None
+    assert result.campaign_prediction.creator_model_version == load_creator_model(
+        DEFAULT_MODEL_PATH
+    )["model_version"]
+    assert result.allocation_plan is not None
+    assert all(
+        item.predicted_engagement_rate is not None
+        for item in result.allocation_plan.allocation_breakdown
+    )
 
 
 def test_agent_analyze_auth_and_rate_limit(tmp_path: Path) -> None:

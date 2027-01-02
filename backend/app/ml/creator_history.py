@@ -95,6 +95,16 @@ def _target_cutoff(value: date | datetime | str | None) -> datetime | None:
     return None
 
 
+def snapshot_is_cutoff_safe(
+    captured_at: date | datetime | str | None,
+    target_start: date | datetime | str | None,
+) -> bool:
+    """Return whether a baseline snapshot was available at campaign start."""
+    cutoff = _target_cutoff(target_start)
+    captured = _as_utc_datetime(captured_at)
+    return cutoff is not None and captured is not None and captured <= cutoff
+
+
 def _ratio(numerator: Any, denominator: Any) -> float | None:
     try:
         top = float(numerator)

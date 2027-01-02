@@ -19,7 +19,9 @@ from app.ml.creator_history import (
 from app.ml.campaign_model import predict_campaign_performance
 from app.ml.creator_model import (
     DEFAULT_MODEL_PATH,
+    ModelArtifactCompatibilityError,
     load_creator_model,
+    model_artifact_cache_key,
     predict_creator_performance,
 )
 from app.ml.model_evaluation import generate_evaluation_report
@@ -65,7 +67,14 @@ def _load_model_bundle_safely(request: Request) -> dict[str, Any]:
             code="MODEL_ARTIFACT_UNAVAILABLE",
         ) from exc
 
-    cache_key = (str(model_path.resolve()), stat.st_mtime_ns)
+    try:
+        cache_key = model_artifact_cache_key(model_path)
+    except OSError as exc:
+        logger.warning("ML model metadata inaccessible type=%s", type(exc).__name__)
+        raise ServiceUnavailableError(
+            "Creator prediction model metadata could not be accessed.",
+            code="MODEL_ARTIFACT_UNAVAILABLE",
+        ) from exc
     cached = getattr(request.app.state, "_ml_bundle_cache", None)
     if cached is not None and cached[0] == cache_key:
         return cached[1]
@@ -78,6 +87,12 @@ def _load_model_bundle_safely(request: Request) -> dict[str, Any]:
             "Creator prediction model artifact is not available.",
             code="MODEL_ARTIFACT_MISSING",
         ) from exc
+    except ModelArtifactCompatibilityError as exc:
+        logger.error("ML model artifact is incompatible type=%s", type(exc).__name__)
+        raise ServiceUnavailableError(
+            "Creator prediction model artifact is incompatible with the current feature contract.",
+            code="MODEL_ARTIFACT_INCOMPATIBLE",
+        ) from exc
     except Exception as exc:
         logger.error("Failed to load ML model artifact type=%s", type(exc).__name__)
         raise ServiceUnavailableError(
@@ -87,6 +102,24 @@ def _load_model_bundle_safely(request: Request) -> dict[str, Any]:
 
     request.app.state._ml_bundle_cache = (cache_key, bundle)
     return bundle
+
+
+def _enrich_campaign_creators(
+    db: Session | None,
+    payload: CampaignPredictionRequest,
+) -> list[dict[str, Any]]:
+    """Apply the same point-in-time history and snapshot enrichment to M3.4 consumers."""
+    target_start = resolve_campaign_start(
+        db,
+        explicit_start=payload.campaign.start_date,
+        campaign_id=payload.campaign.campaign_id,
+    )
+    return safe_enrich_creator_inputs(
+        db,
+        [creator.model_dump(mode="python", exclude_none=True) for creator in payload.creators],
+        target_start=target_start,
+        target_campaign_id=payload.campaign.campaign_id,
+    )
 
 
 def _sanitize_evaluation_report(report: dict[str, Any]) -> dict[str, Any]:
@@ -99,6 +132,10 @@ def _sanitize_evaluation_report(report: dict[str, Any]) -> dict[str, Any]:
 
     sanitized_creator_model: dict[str, Any] = {
         "model_version": creator_eval.get("model_version"),
+        "artifact_contract_version": creator_eval.get("artifact_contract_version"),
+        "feature_schema_version": creator_eval.get("feature_schema_version"),
+        "feature_schema_fingerprint": creator_eval.get("feature_schema_fingerprint"),
+        "training_provenance": creator_eval.get("training_provenance"),
         "algorithm": creator_eval.get("algorithm"),
         "baseline_algorithm": creator_eval.get("baseline_algorithm"),
         "target_name": creator_eval.get("target_name"),
@@ -215,17 +252,7 @@ def predict_campaign(
     """Predict campaign-level expected impressions, engagements, and engagement rate."""
     bundle = _load_model_bundle_safely(request)
     campaign_dict = payload.campaign.model_dump(mode="json", exclude_none=True)
-    target_start = resolve_campaign_start(
-        db,
-        explicit_start=payload.campaign.start_date,
-        campaign_id=payload.campaign.campaign_id,
-    )
-    creator_dicts = safe_enrich_creator_inputs(
-        db,
-        [creator.model_dump(mode="python", exclude_none=True) for creator in payload.creators],
-        target_start=target_start,
-        target_campaign_id=payload.campaign.campaign_id,
-    )
+    creator_dicts = _enrich_campaign_creators(db, payload)
     try:
         result = predict_campaign_performance(campaign_dict, creator_dicts, bundle=bundle)
     except ValueError as exc:
@@ -247,11 +274,12 @@ def predict_campaign(
 def assess_risk(
     payload: CampaignPredictionRequest,
     request: Request,
+    db: Session | None = Depends(get_optional_db),
 ) -> CampaignRiskResponse:
     """Assess pre-outcome campaign risk across budget, engagement, sufficiency, and concentration."""
     bundle = _load_model_bundle_safely(request)
     campaign_dict = payload.campaign.model_dump(mode="json", exclude_none=True)
-    creator_dicts = [creator.model_dump(exclude_none=True) for creator in payload.creators]
+    creator_dicts = _enrich_campaign_creators(db, payload)
     try:
         prediction = predict_campaign_performance(campaign_dict, creator_dicts, bundle=bundle)
         risk = assess_campaign_risk(prediction, risk_ceiling=payload.campaign.risk_ceiling)

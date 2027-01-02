@@ -17,7 +17,7 @@ from app.ml.creator_model import (
     load_creator_model_cached,
     predict_creator_performance_raw,
 )
-from app.ml.feature_engineering import Dataset, load_dataset
+from app.ml.feature_engineering import Dataset, build_creator_model_features, load_dataset
 from app.ml.risk_model import RISK_LEVEL_LOW_MAX, RISK_LEVEL_MEDIUM_MAX
 from app.schemas.optimization import (
     CampaignConstraintConfig,
@@ -65,6 +65,7 @@ UNSUPPORTED_CONSTRAINTS: tuple[str, ...] = (
     "Conversion, attributed revenue, and ROAS optimization objectives (not yet predicted by M3.3/M3.4).",
     "Competitor/category exclusivity history and creator booking-calendar availability.",
     "Multi-currency FX conversion (backend schemas enforce USD only).",
+    "Continuous spend-to-return allocation curves (CP-SAT optimizes binary creator selection; unallocated budget remains when selected minimum fees are below total_budget_usd).",
 )
 
 
@@ -82,22 +83,6 @@ def _effective_creator_fee_bounds(creator: CandidateCreatorInput) -> tuple[float
     min_fee = creator.min_fee_usd if creator.min_fee_usd is not None else creator.estimated_fee_usd
     max_fee = creator.max_fee_usd if creator.max_fee_usd is not None else creator.estimated_fee_usd
     return float(min_fee), float(max_fee)
-
-
-def _relevance_indicator(
-    niche: str | None,
-    primary_category: str,
-    target_categories: list[str] | str | None,
-) -> float | None:
-    if not target_categories:
-        return None
-    candidate = niche if niche else primary_category
-    if not candidate:
-        return None
-    cand_norm = candidate.strip().casefold()
-    if isinstance(target_categories, str):
-        return float(cand_norm == target_categories.strip().casefold())
-    return float(any(cand_norm == cat.strip().casefold() for cat in target_categories if cat))
 
 
 def _risk_level_max_score(level: str) -> float:
@@ -185,40 +170,17 @@ def evaluate_creator_eligibility(
     was_clipped = False
     expected_engagements: float | None = None
     if bundle is not None:
-        target_category = constraints.required_categories[0] if constraints.required_categories else None
-        features = {
-            "followers": creator.followers,
-            "follower_growth_rate_30d": creator.follower_growth_rate_30d,
-            "avg_views": creator.avg_views,
-            "avg_likes": creator.avg_likes,
-            "avg_comments": creator.avg_comments,
-            "avg_shares": creator.avg_shares,
-            "engagement_rate": creator.engagement_rate,
-            "posts_last_30d": creator.posts_last_30d,
-            "engagement_volatility": creator.engagement_volatility,
-            "audience_authenticity_score": creator.audience_authenticity_score,
-            "brand_safety_score": creator.brand_safety_score,
-            "trust_score": creator.trust_score,
-            "audience_relevance_score": _relevance_indicator(
-                creator.niche, creator.primary_category, target_categories
-            ),
-            "estimated_fee_usd": creator.estimated_fee_usd,
-            "deliverables_count": float(creator.deliverables_count),
-            "historical_campaign_count": creator.historical_campaign_count,
-            "historical_avg_engagement_rate": creator.historical_avg_engagement_rate,
-            "historical_avg_ctr": creator.historical_avg_ctr,
-            "historical_avg_conversion_rate": creator.historical_avg_conversion_rate,
-            "historical_avg_roas": creator.historical_avg_roas,
-            "platform": creator.platform,
-            "tier": creator.tier,
-            "primary_category": creator.primary_category,
-            "niche": creator.niche,
-            "country_code": creator.country_code,
-            "primary_language": creator.primary_language,
-            "campaign_objective": campaign_objective,
-            "campaign_target_category": target_category,
-            "campaign_target_region": target_region,
-        }
+        target_categories = constraints.required_categories
+        target_category = target_categories[0] if target_categories else None
+        features = build_creator_model_features(
+            creator.model_dump(mode="python"),
+            {
+                "objective": campaign_objective,
+                "target_category": target_category,
+                "target_region": target_region,
+            },
+            target_categories=target_categories,
+        )
         raw_pred, _loaded_bundle = predict_creator_performance_raw(features, bundle=bundle)
         raw_float = float(raw_pred)
         predicted_rate = min(1.0, max(0.0, raw_float))

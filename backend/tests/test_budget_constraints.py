@@ -301,3 +301,32 @@ def test_warnings_and_duplicate_or_unsupported_values() -> None:
         "maximize_expected_impressions",
         "maximize_engagement_rate",
     }
+
+
+def test_historical_features_multi_category_and_binary_selection_note():
+    from app.ml.creator_model import load_creator_model
+
+    bundle = load_creator_model()
+    creator_with_hist = _creator(
+        "c-hist",
+        niche="fashion",
+        primary_category="fashion",
+        historical_campaign_count=4,
+        historical_avg_engagement_rate=0.055,
+        historical_avg_ctr=0.03,
+        historical_avg_conversion_rate=0.07,
+        historical_avg_roas=5.2,
+    )
+    problem = OptimizationProblemInput(
+        optimization_objective="maximize_expected_engagements",
+        constraints=CampaignConstraintConfig(
+            total_budget_usd=10000.0,
+            required_categories=["beauty", "fashion"],
+        ),
+        candidates=[creator_with_hist],
+    )
+    report = validate_optimization_problem(problem, bundle=bundle, attach_ml_predictions=True)
+    assert report.eligible_creator_count == 1
+    ev = report.creator_evaluations[0]
+    assert ev.predicted_engagement_rate is not None
+    assert any("binary creator selection" in note.lower() for note in report.unsupported_constraints)

@@ -4,7 +4,7 @@ This walkthrough uses the local Docker Compose stack and reproducible synthetic 
 
 ## Prepare the demo (before the five-minute walkthrough)
 
-1. Copy `.env.example` to `.env`. Set a unique local `APP_SECRET_KEY` (at least 32 characters) and a local `POSTGRES_PASSWORD`; set the same password in `DATABASE_URL`. Do not use production credentials.
+1. Create `.env` only if it is absent with `test -f .env || cp .env.example .env`. Keep any existing `.env` intact. Set a unique local `APP_SECRET_KEY` (at least 32 characters) and a local `POSTGRES_PASSWORD`; set the same password in `DATABASE_URL`. Do not use production credentials.
 2. Start the stack and wait for readiness:
 
    ```bash
@@ -18,29 +18,33 @@ This walkthrough uses the local Docker Compose stack and reproducible synthetic 
    docker compose exec backend python -m app.db.seed
    ```
 
-4. Open `http://localhost:3000/register` and create a local demo account. Use the password rules shown by the form. The account and all sample data stay in the local Compose database.
+4. Open `http://localhost:3000/register` and create a local demo account. Use the password rules shown by the form. The account and all sample data stay in the local Compose database. If local authentication is disabled, use the app’s configured local access mode instead.
 
 ## Walkthrough (five minutes)
 
-### 0:00–0:45 — Sign in and inspect the dashboard
+### 0:00–0:30 — Frame the decision
 
-Sign in at `http://localhost:3000/login`. Point out the dashboard summary and provenance labels. Explain that baseline metrics and outcomes are generated from the committed synthetic seed and are not evidence of live campaign performance.
+Sign in at `http://localhost:3000/login`. State the question: which creators fit this campaign’s budget and risk limit? Point out the synthetic-data and preliminary-estimate labels before showing any scores. The demo uses reproducible sample records, not live social-platform measurements.
 
-### 0:45–1:40 — Explore creators
+### 0:30–1:20 — Set campaign context
 
-Open **Creators**. Search or filter the catalog and open a creator. Review platform profile, audience metrics, and the risk summary. Call out that risk and performance outputs are preliminary model estimates.
+Open **Campaigns → New campaign**. Create a short demo campaign with an objective, category, modest USD budget, and date range. Confirm it appears in the performance view. This campaign becomes the shared context for the next four steps.
 
-### 1:40–2:40 — Create a campaign
+### 1:20–2:15 — Build a creator shortlist
 
-Open **Campaigns → New campaign**. Enter a short demo name, choose an objective and category, set a modest USD budget and date range, and submit. Confirm the saved campaign appears in the performance view.
+Open **AI Studio → Influencer Intel**. Filter by category or platform, select a few creators, and run **Predict selected**. Point out that the shortlist carries into the later steps and that predictions are preliminary estimates.
 
-### 2:40–4:10 — Review allocation and risk
+### 2:15–3:05 — Explain the strategy
 
-Open **Budget Optimization** and run the balanced scenario with the created campaign’s budget and the available creators. Review the allocation totals and any constraint warnings. Open **Risk Analysis** and compare the risk flags. The optimizer is deterministic for the same inputs; show the source/provenance labels when discussing the estimates.
+Open **AI Studio → Trend Scout**. Show observed database benchmarks with their synthetic/observed labels, then run the recommendation. Open the evidence details to show which campaign and creator facts support the recommendation. The local adapter is deterministic and does not require a paid LLM key.
 
-### 4:10–5:00 — Inspect the grounded explanation
+### 3:05–4:00 — Audit the campaign
 
-Open **AI Recommendations** at `http://localhost:3000/ai-recommendations`. Select the campaign and creator pool, then choose **Run LangGraph Analysis**. After the workflow returns, run the separate explanation action to show cited campaign, creator, risk, and allocation evidence. The app uses a deterministic local adapter and requires no paid LLM service; the optimizer computes the allocation.
+Open **AI Studio → Campaign Auditor**. Run the forecast and risk audit, then compare recorded results with predictions when the selected campaign has results. Explain any missing observed data instead of presenting a forecast as an outcome.
+
+### 4:00–5:00 — Optimize with constraints
+
+Open **AI Studio → Budget Optimization**. Run the balanced allocation for the shared campaign and shortlist. Show the spend total, selected creators, and constraint warnings. The OR-Tools optimizer computes the allocation; identical inputs produce a reproducible result. Close by restating that every score and benchmark is synthetic or preliminary unless explicitly labeled otherwise.
 
 ## If a step fails
 
@@ -55,4 +59,4 @@ Open **AI Recommendations** at `http://localhost:3000/ai-recommendations`. Selec
 docker compose down
 ```
 
-This stops the stack and preserves the local database volume. For the final tested status and limitations, see [the M7 final report](../reports/phase-7/M7_FINAL_REPORT.md).
+This stops the stack and preserves the local database volume. For final verification status and limitations, see the [final project checklist](../FINAL_VERIFICATION_CHECKLIST.md).

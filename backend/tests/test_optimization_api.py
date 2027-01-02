@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -67,8 +68,28 @@ def test_allocate_endpoint_returns_structured_synthetic_result(client: TestClien
     assert body["result"]["data_source"] == "synthetic"
     assert body["result"]["solver_status"] == "OPTIMAL"
     assert body["result"]["allocation_breakdown"]
+    assert all(
+        item["predicted_engagement_rate"] is not None
+        for item in body["result"]["allocation_breakdown"]
+    )
     assert body["result"]["summary"]["total_spending_usd"] <= 4000
     assert body["result"]["campaign_risk_assessment"]["is_preliminary"] is True
+
+
+def test_allocation_route_uses_canonical_m8_predictions_directly() -> None:
+    from app.api.v1.optimization import optimize_allocation
+    from app.schemas.optimization_api import BudgetOptimizationRequest
+
+    payload = BudgetOptimizationRequest.model_validate(_request())
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    response = optimize_allocation(payload, request=request, db=None)
+
+    assert response.result.feasible is True
+    assert response.result.allocation_breakdown
+    assert all(
+        item.predicted_engagement_rate is not None
+        for item in response.result.allocation_breakdown
+    )
 
 
 def test_scenario_and_comparison_endpoints_return_expected_shapes(client: TestClient):
@@ -94,6 +115,10 @@ def test_scenario_and_comparison_endpoints_return_expected_shapes(client: TestCl
     assert result["is_synthetic"] is True
     assert result["prediction_label"] == "predicted_pre_campaign_estimates"
     assert len(result["objective_rankings"]) == 3
+    for ranking in result["objective_rankings"]:
+        for ranked_scenario in ranking["ranked_scenarios"]:
+            assert set(ranked_scenario) == {"rank", "scenario_name", "value"}
+            assert isinstance(ranked_scenario["value"], (int, float))
     assert len(result["metric_comparisons"]) == 4
 
 

@@ -90,7 +90,7 @@ function defaultMeasuredAtForCampaign(campaign: Campaign | null): string {
 export function CampaignPerformance() {
   const searchParams = useSearchParams();
   const initialCampaignId = searchParams.get("campaign_id") ?? "";
-  const { setActiveCampaignId } = useWorkflow();
+  const { setActiveCampaignId, refreshSharedData } = useWorkflow();
 
   const [campaigns, setCampaigns] = useState<Campaign[]>([]);
   const [brands, setBrands] = useState<Brand[]>([]);
@@ -341,6 +341,7 @@ export function CampaignPerformance() {
         notes: editNotes.trim() || null,
       });
       setCampaigns((prev) => prev.map((c) => (c.id === updated.id ? updated : c)));
+      await refreshSharedData();
       notifySuccess("Campaign updated.");
     } catch (err) {
       notifyError(getErrorMessage(err), "Could not update campaign");
@@ -361,6 +362,7 @@ export function CampaignPerformance() {
       notifySuccess(`Deleted campaign "${selectedCampaign.name}".`);
       setSelectedId("");
       await loadCampaigns();
+      await refreshSharedData();
     } catch (err) {
       notifyError(getErrorMessage(err), "Could not delete campaign");
     }

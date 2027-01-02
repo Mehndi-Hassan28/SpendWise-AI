@@ -167,6 +167,8 @@ export function OptimizationPreview() {
         max_budget_share_per_creator: parsedMaxShare,
         allowed_platforms: restrictions.allowedPlatforms,
         required_categories: restrictions.requiredCategories,
+        start_date: activeCampaign?.start_date ?? null,
+        end_date: activeCampaign?.end_date ?? null,
         require_active: true,
         exclude_suspicious_spike: excludeSpike,
       },

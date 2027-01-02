@@ -26,6 +26,7 @@ from app.ml.creator_model import (
 )
 from app.ml.feature_engineering import (
     Dataset,
+    build_creator_model_features,
     build_campaign_prediction_features,
     build_creator_prediction_features,
     load_dataset,
@@ -89,14 +90,6 @@ def _parse_duration_days(campaign: Mapping[str, Any], warnings: list[str]) -> fl
     return float((end - start).days + 1)
 
 
-def _relevance_score(niche: Any, target_category: Any) -> float | None:
-    if not isinstance(niche, str) or not isinstance(target_category, str):
-        return None
-    if not niche.strip() or not target_category.strip():
-        return None
-    return float(niche.strip().casefold() == target_category.strip().casefold())
-
-
 def _unpack_creator_entry(entry: Any, index: int) -> tuple[str | None, dict[str, Any]]:
     if not isinstance(entry, Mapping):
         raise ValueError(f"Creator entry at index {index} must be a mapping.")
@@ -110,18 +103,7 @@ def _unpack_creator_entry(entry: Any, index: int) -> tuple[str | None, dict[str,
 
 def _build_creator_input(features: dict[str, Any], campaign: Mapping[str, Any]) -> dict[str, Any]:
     """Attach missing campaign context fields without mutating caller inputs."""
-    combined = dict(features)
-    if combined.get("campaign_objective") is None and campaign.get("objective") is not None:
-        combined["campaign_objective"] = campaign.get("objective")
-    if combined.get("campaign_target_category") is None and campaign.get("target_category") is not None:
-        combined["campaign_target_category"] = campaign.get("target_category")
-    if combined.get("campaign_target_region") is None and campaign.get("target_region") is not None:
-        combined["campaign_target_region"] = campaign.get("target_region")
-    if combined.get("audience_relevance_score") is None:
-        relevance = _relevance_score(combined.get("niche"), combined.get("campaign_target_category"))
-        if relevance is not None:
-            combined["audience_relevance_score"] = relevance
-    return combined
+    return build_creator_model_features(features, campaign)
 
 
 def predict_campaign_performance(

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from types import SimpleNamespace
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -13,6 +14,7 @@ from app.ml.creator_model import (
     RIDGE_MODEL_VERSION,
     TARGET_NAME,
     XGBOOST_MODEL_VERSION,
+    load_creator_model,
 )
 
 SAMPLE_CREATOR_PAYLOAD = {
@@ -134,6 +136,75 @@ def test_predict_campaign_returns_200_with_consistent_metrics(client: TestClient
     assert body["campaign_context"]["duration_days"] == 31.0
     assert body["campaign_context"]["total_estimated_creator_fees_usd"] == 705.0
     assert len(body["creator_predictions"]) == 2
+    assert body["creator_model_version"] == load_creator_model(DEFAULT_MODEL_PATH)["model_version"]
+
+
+def test_campaign_prediction_route_uses_current_canonical_bundle_directly() -> None:
+    from app.api.v1 import ml as ml_api
+    from app.schemas.ml import CampaignPredictionRequest
+
+    payload = CampaignPredictionRequest.model_validate(SAMPLE_CAMPAIGN_PAYLOAD)
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    result = ml_api.predict_campaign(payload, request=request, db=None)
+
+    assert result.creator_model_version == load_creator_model(DEFAULT_MODEL_PATH)["model_version"]
+    assert result.predicted_creator_count == len(payload.creators)
+    assert result.expected_engagements is not None
+
+
+def test_assess_risk_uses_point_in_time_enriched_prediction_inputs(
+    monkeypatch,
+) -> None:
+    from app.api.v1 import ml as ml_api
+    from app.schemas.ml import CampaignPredictionRequest
+
+    captured: dict[str, object] = {}
+
+    def enrich(db, creators, *, target_start, target_campaign_id):
+        captured["target_start"] = target_start
+        captured["target_campaign_id"] = target_campaign_id
+        captured["creator"] = {**creators[0], "historical_campaign_count": 3}
+        return [captured["creator"]]
+
+    def predict(campaign, creators, *, bundle, is_synthetic=True):
+        captured["predicted_creator"] = creators[0]
+        return {
+            "campaign_id": campaign.get("campaign_id"),
+            "campaign_model_version": "m3.4-campaign-v1",
+            "creator_model_version": bundle["model_version"],
+            "is_preliminary": True,
+            "is_synthetic": True,
+            "creator_count": 1,
+            "predicted_creator_count": 1,
+            "impressions_creator_count": 1,
+            "expected_impressions": 1000.0,
+            "expected_engagements": 40.0,
+            "expected_engagement_rate": 0.04,
+            "campaign_context": {"budget_usd": 1000.0, "risk_ceiling": 0.35},
+            "creator_predictions": [{
+                "creator_id": "creator-a",
+                "expected_impressions": 1000.0,
+                "expected_engagements": 40.0,
+                "predicted_engagement_rate": 0.04,
+                "was_clipped": False,
+                "fee_usd": 300.0,
+            }],
+        }
+
+    monkeypatch.setattr(ml_api, "safe_enrich_creator_inputs", enrich)
+    monkeypatch.setattr(ml_api, "predict_campaign_performance", predict)
+    monkeypatch.setattr(
+        ml_api,
+        "_load_model_bundle_safely",
+        lambda request: {"model_version": "m8-verified", "evaluation": {"is_synthetic": True}},
+    )
+    payload = CampaignPredictionRequest.model_validate(SAMPLE_CAMPAIGN_PAYLOAD)
+    response = ml_api.assess_risk(payload, request=object(), db=None)
+
+    assert captured["target_start"].isoformat() == "2026-07-01"
+    assert captured["target_campaign_id"] == "api-test-campaign-001"
+    assert captured["predicted_creator"]["historical_campaign_count"] == 3
+    assert response.creator_model_version == "m8-verified"
 
 
 def test_assess_risk_returns_200_with_structured_factors(client: TestClient) -> None:

@@ -1,6 +1,6 @@
 # SpendWise-AI System Architecture
 
-> **Status:** Approved baseline architecture (`M1.1`). Implementation starts in `M1.2`.
+> **Status:** As-built architecture for the M1–M12 implementation. Release and live browser verification status is tracked in the [final verification checklist](../FINAL_VERIFICATION_CHECKLIST.md).
 
 ## 1. System Overview
 
@@ -9,7 +9,7 @@ SpendWise-AI is a decision-support platform that helps brands allocate influence
 The platform answers three core questions for a campaign:
 
 1. **Who should we evaluate?** — Structured creator profiles, audience signals, cost benchmarks, and historical performance.
-2. **What outcome and risk should we expect?** — Tabular ML predictions for campaign performance/ROI alongside anomaly and risk scoring.
+2. **What outcome and risk should we expect?** — Preliminary tabular estimates of engagement alongside heuristic risk scoring.
 3. **How should we allocate the budget?** — Deterministic mathematical optimization subject to hard campaign constraints, accompanied by a grounded narrative brief.
 
 ```mermaid
@@ -48,7 +48,7 @@ SpendWise-AI uses a **modular monolith** backend inside a single FastAPI service
 | `api/v1/` | HTTP routing, input validation, response serialization, status codes | Perform ML training, raw optimization modeling, or prompt assembly |
 | `services/` | Application use-case orchestration and run persistence | Leak FastAPI request objects into domain engines |
 | `ml/` | Feature engineering, model training, evaluation, artifact loading, inference, risk scoring, attribution | Call external LLMs or mutate campaign allocations |
-| `optimizer/` | OR-Tools problem formulation, constraint validation, solving, infeasibility diagnostics, scenario sweeps | Invent predicted metrics or call LLMs |
+| `optimization/` | OR-Tools problem formulation, constraint validation, solving, infeasibility diagnostics, scenario sweeps | Invent predicted metrics or call LLMs |
 | `agents/` | LangGraph state graph, read-only tool wrappers, prompt construction, output verification, mock-first LLM adapter | Run raw SQL, bypass schema validation, or compute financial math |
 
 ---
@@ -65,7 +65,7 @@ SpendWise-AI uses a **modular monolith** backend inside a single FastAPI service
 ### Backend Boundary (`FastAPI + Python 3.12`)
 - Single source of truth for business logic, authorization, validation, ML inference, optimization, and agent orchestration.
 - Exposes typed OpenAPI documentation and lightweight health/readiness endpoints.
-- Loads trained ML model artifacts once at startup rather than per request.
+- Loads and validates the versioned creator model artifact and JSON sidecar on demand; the in-process cache key includes both files so replacement invalidates cached bundles.
 - Runs with explicit solver time limits and bounded worker counts.
 
 ### Database Boundary (`PostgreSQL`)
@@ -85,9 +85,9 @@ A foundational invariant of SpendWise-AI is **strict responsibility separation**
 
 | Engine | Primary Role | Input | Output | Guarantees |
 | :--- | :--- | :--- | :--- | :--- |
-| **ML Engine** (`scikit-learn`, `XGBoost`) | Predict performance & assess risk | Validated creator + campaign features | Expected conversions/reach/ROI, uncertainty intervals, risk score, factor attributions | Shared train/serve feature transforms; versioned artifacts; reproducible seeds |
-| **Optimization Engine** (`Google OR-Tools`) | Allocate budget deterministically | Candidate creators, ML estimates, risk scores, budget & business constraints | Optimal/feasible creator spend allocation, binding constraints, objective value, scenario frontier | Hard constraint satisfaction, explicit `OPTIMAL` / `FEASIBLE` / `INFEASIBLE` status, bounded solve time |
-| **Agent Orchestrator** (`LangGraph`) | Synthesize grounded intelligence | Read-only tool access to DB records, ML predictions, risk flags, and optimization runs | Structured executive brief, risk caveats, trade-off narrative, numeric references | No invented math; mock-first deterministic fallback; provider-independent adapter |
+| **ML Engine** (`scikit-learn`) | Estimate creator/campaign engagement and assess risk | Validated creator + campaign features | Engagement estimates with residual-based intervals, heuristic risk scores, and evaluation metadata | Shared train/serve feature transforms; point-in-time snapshot/history cutoffs; versioned artifact and sidecar; reproducible synthetic training provenance |
+| **Optimization Engine** (`Google OR-Tools`) | Select creators under budget and business constraints | Candidate creators, engagement estimates, risk scores, budget & business constraints | Feasible creator selection, fee bounds, binding constraints, objective value, scenario comparisons | Hard constraint validation and explicit solver status with bounded solve time. Selection is binary; there is no spend-to-return curve, so budget can remain unallocated. |
+| **Agent Orchestrator** (`LangGraph`) | Synthesize grounded intelligence | Read-only tool access to DB records, ML predictions, risk flags, and optimization runs | Structured recommendation, risk caveats, trade-off narrative, numeric references | Validated claims grounded in available evidence; provider-independent adapter; deterministic fallback is configurable |
 
 ---
 
@@ -118,9 +118,11 @@ sequenceDiagram
     A-->>U: Return unified decision package
 ```
 
-### Initial Data Provenance
-- Initially, SpendWise-AI uses a **calibrated synthetic dataset** generated with documented assumptions, noise, non-linear saturation behavior, and intentional outlier/risk patterns.
-- All API responses and UI views derived from synthetic data will carry explicit metadata flagging the data source mode (`synthetic`) so evaluation results are never misrepresented as real-world brand performance.
+### Current Data Provenance
+- The canonical creator model is trained from the deterministic `m2.1-generator-synthetic-v1` dataset. Its artifact and sidecar record the contract/schema versions, feature fingerprint, seed, generator identity, and training configuration.
+- Creator training and serving share the canonical feature builder. Historical and snapshot inputs are cutoff at the campaign prediction date to avoid using future observations.
+- The model estimates engagement rate only. It does not predict conversions, revenue, or ROAS. Evaluation is small and synthetic; intervals use residual error and are not guarantees. Risk thresholds remain preliminary heuristics.
+- Seeded records and derived API/UI outputs identify their synthetic source where the response contract provides provenance.
 
 ---
 
@@ -141,7 +143,15 @@ sequenceDiagram
 
 ---
 
-## 7. Scalability Path (Post-Hackathon)
+## 7. Runtime and API Flow
+
+- The browser calls the FastAPI `/api/v1` routes through the typed frontend API client. It does not read model files or access PostgreSQL directly.
+- The backend validates campaign and creator inputs, applies point-in-time feature enrichment, and loads the model bundle and sidecar through the M8 contract checks.
+- Optimization enforces candidate eligibility and fee constraints. Because the objective selects creators rather than optimizing continuous spend-to-return curves, a feasible plan may leave budget unused.
+- The agent workflow builds an evidence ledger and validates the response against it. The local mock adapter is deterministic; external adapters and fallback behavior are configuration controlled.
+- Setup, demo commands, current verification evidence, and environment blockers are recorded in the [README](../../README.md), [demo script](../demo/DEMO_SCRIPT.md), and [final verification checklist](../FINAL_VERIFICATION_CHECKLIST.md).
+
+## 8. Scalability Path (Post-Hackathon)
 
 The modular monolith is structured to evolve incrementally without rewrites:
 1. Move long-running training/optimization sweeps behind an async task queue (e.g., ARQ/Celery + Redis).

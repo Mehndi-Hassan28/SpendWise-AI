@@ -116,6 +116,9 @@ export function buildCreatorPredictionInput(
 
   return {
     creator_id: creator.external_key || creator.id,
+    campaign_id: campaign?.external_key ?? null,
+    as_of_date: campaign?.start_date ?? null,
+    snapshot_captured_at: snapshot?.captured_at ?? null,
     agreed_fee_usd: fee,
     estimated_fee_usd: toNumber(profile.estimated_fee_usd),
     deliverables_count: deliverablesCount,
@@ -165,6 +168,7 @@ export function buildOptimizationCandidate(
 
   return {
     creator_id: creator.external_key || creator.id,
+    snapshot_captured_at: snapshot?.captured_at ?? null,
     platform: profile.platform,
     primary_category: creator.primary_category,
     niche: profile.niche,

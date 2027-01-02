@@ -339,6 +339,8 @@ export function TrendScoutView() {
             require_active: true,
             allowed_platforms: restrictions.allowedPlatforms,
             required_categories: restrictions.requiredCategories,
+            start_date: activeCampaign?.start_date ?? null,
+            end_date: activeCampaign?.end_date ?? null,
           },
           candidates: optCandidates,
           is_synthetic: syntheticFlag,
@@ -366,6 +368,7 @@ export function TrendScoutView() {
         allocation_plan: result.allocation_plan,
         campaign_prediction: result.campaign_prediction,
         risk_assessment: result.risk_assessment,
+        creator_risk_assessment: result.recommendation?.creator_risk_assessment ?? null,
         total_budget_usd: result.request.optimization_problem.constraints.total_budget_usd,
         is_synthetic: result.allocation_plan.is_synthetic,
         data_source: result.allocation_plan.data_source,
@@ -753,7 +756,7 @@ export function TrendScoutView() {
                     {sortedRiskFactors.length > 0 && (
                       <div className="sw-mt-4">
                         <h3 className="sw-subheading" style={{ marginTop: 0 }}>
-                          <ShieldAlert size={14} className="sw-inline-icon" /> Risk highlights
+                          <ShieldAlert size={14} className="sw-inline-icon" /> Campaign risk highlights
                         </h3>
                         <div className="sw-risk-list">
                           {sortedRiskFactors.map((factor) => (
@@ -770,6 +773,70 @@ export function TrendScoutView() {
                         </div>
                       </div>
                     )}
+
+                    {(() => {
+                      const assessment = activeRecommendation.creator_risk_assessment;
+                      const creatorRisks = assessment?.creator_risks ?? [];
+                      if (!assessment || creatorRisks.length === 0) return null;
+                      const metricLabels: Record<string, string> = {
+                        engagement_volatility: "Engagement volatility",
+                        trust_deficit: "Trust deficit",
+                        authenticity_deficit: "Authenticity deficit",
+                        brand_safety_deficit: "Brand safety deficit",
+                        historical_rate_cv: "Historical ER coefficient of variation",
+                        suspicious_spike_penalty: "Suspicious spike penalty",
+                      };
+                      return (
+                        <div className="sw-mt-4">
+                          <h3 className="sw-subheading" style={{ marginTop: 0 }}>
+                            <ShieldAlert size={14} className="sw-inline-icon" /> Creator historical risk (distinct from campaign risk)
+                          </h3>
+                          <div className="sw-risk-list">
+                            {creatorRisks.map((item) => (
+                              <div key={item.creator_id} className="sw-risk-row">
+                                <div className="sw-between">
+                                  <strong>{creatorMetaByKey.get(item.creator_id)?.name ?? item.creator_id}</strong>
+                                  {item.risk_level ? (
+                                    <span className={`status-badge ${riskBadgeClass(item.risk_level)}`}>
+                                      <i /> {item.risk_level}
+                                    </span>
+                                  ) : <span className="status-badge status-draft"><i /> Insufficient data</span>}
+                                </div>
+                                <p>
+                                  {item.risk_score != null ? `Risk score ${formatPercent(item.risk_score)}. ` : "No risk score was returned. "}
+                                  {item.explanation ? humanizeText(item.explanation) : ""}
+                                </p>
+                                {item.supporting_metrics && Object.keys(item.supporting_metrics).length > 0 && (
+                                  <dl className="sw-dl sw-mt-2">
+                                    {Object.entries(item.supporting_metrics).map(([key, value]) => (
+                                      <div key={key}>
+                                        <dt>{metricLabels[key] ?? key.replaceAll("_", " ")}</dt>
+                                        <dd>{Number.isFinite(value) ? value.toFixed(3) : "—"}</dd>
+                                      </div>
+                                    ))}
+                                  </dl>
+                                )}
+                                <div className="prov-row">
+                                  {typeof (item.is_synthetic ?? assessment.is_synthetic) === "boolean" && (
+                                    <span
+                                      className={`prov-badge ${(item.is_synthetic ?? assessment.is_synthetic) ? "prov-synthetic" : "prov-manual"}`}
+                                    >
+                                      {(item.is_synthetic ?? assessment.is_synthetic) ? "Synthetic inputs" : "Non-synthetic inputs"}
+                                    </span>
+                                  )}
+                                  {(item.is_preliminary ?? assessment.is_preliminary ?? true) && (
+                                    <span className="prov-badge prov-preliminary">Preliminary assessment</span>
+                                  )}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                          {assessment.warnings?.map((warning, index) => (
+                            <p className="table-muted" key={`${index}-${warning}`}>{humanizeText(warning)}</p>
+                          ))}
+                        </div>
+                      );
+                    })()}
 
                     {cleanedSuggestions.length > 0 && (
                       <div className="sw-mt-4">
@@ -873,6 +940,15 @@ export function TrendScoutView() {
                             </table>
                           </div>
                         </div>
+                      )}
+
+                      {activeRecommendation?.adapter_name && (
+                        <p className="table-muted" style={{ margin: 0 }}>
+                          Explanation adapter: <strong>{activeRecommendation.adapter_name}</strong>
+                          {activeRecommendation.adapter_name === "deterministic_mock" || activeRecommendation.adapter_name === "deterministic_fallback"
+                            ? " (offline deterministic evidence selector — no external LLM call made)."
+                            : " (grounded evidence-ID selector)."}
+                        </p>
                       )}
 
                       {activeRecommendation?.evidence_ledger && activeRecommendation.evidence_ledger.entries.length > 0 && (

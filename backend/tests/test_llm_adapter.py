@@ -285,3 +285,47 @@ def test_openai_compatible_adapter_timeout_http_and_malformed_fall_back_safely(
     assert update_halluc["recommendation"].adapter_name == "deterministic_fallback"
     assert update_halluc["recommendation"].adapter_explanations == []
     assert "grounding verification" in (update_halluc["recommendation"].adapter_warning or "")
+
+
+def test_llm_enable_fallback_false_fails_closed(monkeypatch) -> None:
+    from types import SimpleNamespace
+    from app.agents.llm_adapter import AdapterConfigurationError, default_adapter_registry
+
+    settings_no_fallback = SimpleNamespace(
+        llm_provider="groq",
+        llm_model="llama-3.1-8b-instant",
+        llm_base_url="",
+        llm_api_key="",
+        llm_timeout_seconds=1.0,
+        llm_temperature=0.1,
+        llm_enable_fallback=False,
+    )
+    with pytest.raises(AdapterConfigurationError):
+        default_adapter_registry.resolve(settings=settings_no_fallback)
+
+    with pytest.raises(AdapterConfigurationError):
+        default_adapter_registry.resolve("nonexistent_provider", settings=settings_no_fallback)
+
+    state = _ready_for_allocation().model_copy(update={"allocation_plan": _allocation_plan()})
+    adapter = OpenAICompatibleExplanationAdapter(
+        base_url="https://api.groq.com/openai/v1",
+        model="llama-3.1-8b-instant",
+        api_key="secret-token-should-not-leak",
+        timeout_seconds=1.0,
+        provider_name="groq",
+    )
+    policy = AdapterExecutionPolicy(max_retries=0, timeout_seconds=1.0, backoff_seconds=0.0)
+
+    def _hallucinated(req, timeout=None):
+        return _FakeHTTPResponse(
+            json.dumps({"choices": [{"message": {"content": '{"selected_fact_ids": ["fake:id"]}'}}]}).encode("utf-8")
+        )
+
+    monkeypatch.setattr("app.agents.llm_adapter.urllib_request.urlopen", _hallucinated)
+    with pytest.raises(AdapterPermanentError):
+        generate_recommendation_node(
+            state,
+            adapter=adapter,
+            adapter_policy=policy,
+            enable_fallback=False,
+        )

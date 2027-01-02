@@ -6,6 +6,7 @@ They do not fit or train a predictive model.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 from collections import defaultdict
@@ -16,7 +17,7 @@ from pathlib import Path
 from statistics import median
 from typing import Any
 
-from app.ml.creator_history import aggregate_creator_history
+from app.ml.creator_history import aggregate_creator_history, snapshot_is_cutoff_safe
 
 CREATOR_NUMERIC_FEATURES = (
     "followers",
@@ -51,6 +52,8 @@ CREATOR_CATEGORICAL_FEATURES = (
     "campaign_target_category",
     "campaign_target_region",
 )
+CREATOR_FEATURE_SCHEMA_VERSION = "m8-creator-features-v1"
+CREATOR_PREPROCESSOR_VERSION = "tabular-median-onehot-missing-v1"
 
 CAMPAIGN_NUMERIC_FEATURES = (
     "budget_usd",
@@ -82,6 +85,99 @@ CAMPAIGN_CATEGORICAL_FEATURES = (
 
 Dataset = Mapping[str, Any]
 FeatureRow = dict[str, Any]
+
+
+def creator_feature_schema_manifest() -> dict[str, Any]:
+    """Return the ordered, deterministic contract for raw creator model features."""
+    return {
+        "feature_schema_version": CREATOR_FEATURE_SCHEMA_VERSION,
+        "preprocessor_version": CREATOR_PREPROCESSOR_VERSION,
+        "numeric_columns": list(CREATOR_NUMERIC_FEATURES),
+        "categorical_columns": list(CREATOR_CATEGORICAL_FEATURES),
+        "numeric_encoding": "training-median-imputation plus per-column missing indicator",
+        "categorical_encoding": "training-category one-hot plus missing and unknown indicators",
+        "category_normalization": "strip and casefold",
+    }
+
+
+def creator_feature_schema_fingerprint() -> str:
+    """Fingerprint the canonical feature and preprocessing contract."""
+    canonical = json.dumps(
+        creator_feature_schema_manifest(),
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=True,
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
+def expanded_creator_feature_names(preprocessor_state: Mapping[str, Any]) -> list[str]:
+    """Derive the exact transformed column order represented by preprocessor state."""
+    names: list[str] = []
+    numeric_columns = preprocessor_state.get("numeric_columns", ())
+    categorical_columns = preprocessor_state.get("categorical_columns", ())
+    categories = preprocessor_state.get("categories", {})
+    for column in numeric_columns:
+        names.extend((str(column), f"{column}__missing"))
+    for column in categorical_columns:
+        names.extend(f"{column}={value}" for value in categories.get(column, ()))
+        names.extend((f"{column}__missing", f"{column}__unknown"))
+    return names
+
+
+def build_creator_model_features(
+    creator_features: Mapping[str, Any],
+    campaign_context: Mapping[str, Any] | None = None,
+    *,
+    target_categories: Sequence[str] | None = None,
+) -> dict[str, Any]:
+    """Build canonical creator model inputs for offline and serving paths."""
+    combined = dict(creator_features)
+    context = dict(campaign_context or {})
+    requested_categories = list(target_categories or ())
+    if requested_categories:
+        creator_category = combined.get("niche") or combined.get("primary_category")
+        if isinstance(creator_category, str):
+            normalized = creator_category.strip().casefold()
+            matching_category = next(
+                (
+                    category
+                    for category in requested_categories
+                    if isinstance(category, str) and category.strip().casefold() == normalized
+                ),
+                None,
+            )
+            if matching_category is not None:
+                context["target_category"] = matching_category
+                context["campaign_target_category"] = matching_category
+    context_fields = (
+        ("campaign_objective", "campaign_objective", "objective"),
+        ("campaign_target_category", "campaign_target_category", "target_category"),
+        ("campaign_target_region", "campaign_target_region", "target_region"),
+    )
+    for output_name, direct_name, context_name in context_fields:
+        if combined.get(output_name) is None:
+            value = context.get(direct_name)
+            if value is None:
+                value = context.get(context_name)
+            if value is not None:
+                combined[output_name] = value
+
+    if combined.get("audience_relevance_score") is None:
+        category_values = requested_categories
+        if not category_values and combined.get("campaign_target_category") is not None:
+            category_values = [str(combined["campaign_target_category"])]
+        creator_category = combined.get("niche") or combined.get("primary_category")
+        if isinstance(creator_category, str) and creator_category.strip() and category_values:
+            creator_normalized = creator_category.strip().casefold()
+            combined["audience_relevance_score"] = float(
+                any(
+                    isinstance(category, str)
+                    and creator_normalized == category.strip().casefold()
+                    for category in category_values
+                )
+            )
+    return combined
 
 
 GENERATOR_DATASET_VERSION = "m2.1-generator-synthetic-v1"
@@ -324,9 +420,14 @@ def build_creator_prediction_features(dataset: Dataset) -> list[FeatureRow]:
         profile = indexes["profiles"].get(str(participation.get("profile_id")))
         campaign = indexes["campaigns"].get(str(participation.get("campaign_id")))
         snapshot = indexes["snapshots"].get(str(participation.get("baseline_snapshot_id")))
-        if not all((creator, profile, campaign, snapshot)):
+        if not all((creator, profile, campaign)):
             continue
-        assert creator is not None and profile is not None and campaign is not None and snapshot is not None
+        assert creator is not None and profile is not None and campaign is not None
+        if snapshot is not None and not snapshot_is_cutoff_safe(
+            snapshot.get("captured_at"), campaign.get("start_date")
+        ):
+            snapshot = None
+        snapshot_features = snapshot or {}
         history = _history_for_creator(
             str(creator["id"]),
             str(campaign["start_date"]),
@@ -335,21 +436,20 @@ def build_creator_prediction_features(dataset: Dataset) -> list[FeatureRow]:
             indexes["results_by_participation"],
             target_campaign_id=str(campaign["id"]),
         )
-        trust = _trust_score(creator, snapshot)
-        features: dict[str, Any] = {
-            "followers": _number(snapshot.get("followers_count")),
-            "follower_growth_rate_30d": _number(snapshot.get("follower_growth_rate_30d")),
-            "avg_views": _number(snapshot.get("avg_views")),
-            "avg_likes": _number(snapshot.get("avg_likes")),
-            "avg_comments": _number(snapshot.get("avg_comments")),
-            "avg_shares": _number(snapshot.get("avg_shares")),
-            "engagement_rate": _number(snapshot.get("engagement_rate")),
-            "posts_last_30d": _number(snapshot.get("posts_last_30d")),
-            "engagement_volatility": _number(snapshot.get("engagement_volatility")),
-            "audience_authenticity_score": _number(snapshot.get("audience_authenticity_score")),
+        trust = _trust_score(creator, snapshot_features)
+        features: dict[str, Any] = build_creator_model_features({
+            "followers": _number(snapshot_features.get("followers_count")),
+            "follower_growth_rate_30d": _number(snapshot_features.get("follower_growth_rate_30d")),
+            "avg_views": _number(snapshot_features.get("avg_views")),
+            "avg_likes": _number(snapshot_features.get("avg_likes")),
+            "avg_comments": _number(snapshot_features.get("avg_comments")),
+            "avg_shares": _number(snapshot_features.get("avg_shares")),
+            "engagement_rate": _number(snapshot_features.get("engagement_rate")),
+            "posts_last_30d": _number(snapshot_features.get("posts_last_30d")),
+            "engagement_volatility": _number(snapshot_features.get("engagement_volatility")),
+            "audience_authenticity_score": _number(snapshot_features.get("audience_authenticity_score")),
             "brand_safety_score": _number(creator.get("brand_safety_score")),
             "trust_score": trust,
-            "audience_relevance_score": _relevance_score(profile.get("niche"), campaign.get("target_category")),
             "estimated_fee_usd": _number(profile.get("estimated_fee_usd")),
             "deliverables_count": _number(participation.get("deliverables_count")),
             **history,
@@ -362,7 +462,7 @@ def build_creator_prediction_features(dataset: Dataset) -> list[FeatureRow]:
             "campaign_objective": campaign.get("objective"),
             "campaign_target_category": campaign.get("target_category"),
             "campaign_target_region": campaign.get("target_region"),
-        }
+        }, campaign)
         rows.append({
             "creator_id": str(creator["id"]),
             "campaign_id": str(campaign["id"]),
@@ -422,12 +522,17 @@ def build_campaign_prediction_features(dataset: Dataset) -> list[FeatureRow]:
             creator = indexes["creators"].get(str(participation.get("creator_id")))
             profile = indexes["profiles"].get(str(participation.get("profile_id")))
             snapshot = indexes["snapshots"].get(str(participation.get("baseline_snapshot_id")))
-            if creator is None or profile is None or snapshot is None:
+            if creator is None or profile is None:
                 continue
-            followers.append(_number(snapshot.get("followers_count")))
-            engagement_rates.append(_number(snapshot.get("engagement_rate")))
-            average_views.append(_number(snapshot.get("avg_views")))
-            trust_scores.append(_trust_score(creator, snapshot))
+            if snapshot is not None and not snapshot_is_cutoff_safe(
+                snapshot.get("captured_at"), campaign.get("start_date")
+            ):
+                snapshot = None
+            snapshot_features = snapshot or {}
+            followers.append(_number(snapshot_features.get("followers_count")))
+            engagement_rates.append(_number(snapshot_features.get("engagement_rate")))
+            average_views.append(_number(snapshot_features.get("avg_views")))
+            trust_scores.append(_trust_score(creator, snapshot_features))
             relevance_scores.append(_relevance_score(profile.get("niche"), campaign.get("target_category")))
             fee = _number(participation.get("agreed_fee_usd"))
             if fee is not None:

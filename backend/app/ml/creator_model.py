@@ -32,10 +32,15 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from app.ml.feature_engineering import (
+    CREATOR_FEATURE_SCHEMA_VERSION,
     Dataset,
     TabularPreprocessor,
+    build_creator_model_features,
     build_creator_prediction_features,
     creator_preprocessor,
+    creator_feature_schema_fingerprint,
+    creator_feature_schema_manifest,
+    expanded_creator_feature_names,
     load_generator_training_dataset,
 )
 
@@ -54,6 +59,7 @@ except ImportError:  # pragma: no cover - exercised only when optional dependenc
 RIDGE_MODEL_VERSION = "m3.3-creator-ridge-v1"
 XGBOOST_MODEL_VERSION = "m3.3-creator-xgboost-v1"
 MODEL_VERSION = RIDGE_MODEL_VERSION
+MODEL_ARTIFACT_CONTRACT_VERSION = "m8-creator-model-artifact-v1"
 TARGET_NAME = "campaign_engagement_rate"
 TARGET_DEFINITION = "engagements / impressions from final campaign_results"
 RANDOM_STATE = 42
@@ -63,6 +69,98 @@ PREDICTION_INTERVAL_Z = 1.96
 
 DEFAULT_MODEL_PATH = Path(__file__).resolve().parents[2] / "models" / "creator_performance_v1.joblib"
 DEFAULT_METADATA_PATH = Path(__file__).resolve().parents[2] / "models" / "creator_performance_v1.meta.json"
+
+
+class ModelArtifactCompatibilityError(ValueError):
+    """Raised when model bytes, metadata, or feature schema do not share M8 contract."""
+
+
+def training_provenance(
+    dataset_metadata: Mapping[str, Any],
+    *,
+    training_config: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Select reproducible, non-secret provenance values from dataset metadata."""
+    return {
+        "dataset_name": dataset_metadata.get("dataset_name"),
+        "dataset_version": dataset_metadata.get("dataset_version"),
+        "data_mode": dataset_metadata.get("data_mode"),
+        "is_synthetic": bool(dataset_metadata.get("is_synthetic", False)),
+        "random_seed": dataset_metadata.get("random_seed"),
+        "seed_version": dataset_metadata.get("seed_version"),
+        "dataset_as_of": dataset_metadata.get("dataset_as_of"),
+        "dataset_generation": {
+            "generator": (
+                "app.db.seed.generator.generate_synthetic_dataset"
+                if dataset_metadata.get("dataset_version") == "m2.1-generator-synthetic-v1"
+                else None
+            ),
+            "random_seed": dataset_metadata.get("random_seed"),
+            "seed_version": dataset_metadata.get("seed_version"),
+            "dataset_as_of": dataset_metadata.get("dataset_as_of"),
+        },
+        "training_config": dict(training_config or {}),
+    }
+
+
+def _normalize_json_value(value: Any) -> Any:
+    return json.loads(json.dumps(value, sort_keys=True, default=str))
+
+
+def validate_creator_model_bundle(bundle: Mapping[str, Any]) -> None:
+    """Reject bundles that do not implement the current M8 feature contract."""
+    required_keys = {
+        "model", "preprocessor_state", "feature_names", "target_name", "model_version",
+        "artifact_contract_version", "feature_schema_version", "feature_schema",
+        "feature_schema_fingerprint",
+        "training_provenance",
+    }
+    missing = required_keys - set(bundle)
+    if missing:
+        raise ModelArtifactCompatibilityError(
+            f"Model bundle is missing M8 contract keys: {sorted(missing)}"
+        )
+    if bundle.get("artifact_contract_version") != MODEL_ARTIFACT_CONTRACT_VERSION:
+        raise ModelArtifactCompatibilityError("Model artifact contract version is unsupported.")
+    if bundle.get("feature_schema_version") != CREATOR_FEATURE_SCHEMA_VERSION:
+        raise ModelArtifactCompatibilityError("Model feature schema version is unsupported.")
+    if _normalize_json_value(bundle.get("feature_schema")) != _normalize_json_value(
+        creator_feature_schema_manifest()
+    ):
+        raise ModelArtifactCompatibilityError("Model feature schema manifest does not match current code.")
+    if bundle.get("feature_schema_fingerprint") != creator_feature_schema_fingerprint():
+        raise ModelArtifactCompatibilityError("Model feature schema fingerprint does not match current code.")
+
+    state = bundle.get("preprocessor_state")
+    if not isinstance(state, Mapping):
+        raise ModelArtifactCompatibilityError("Model preprocessor state is invalid.")
+    from app.ml.feature_engineering import CREATOR_CATEGORICAL_FEATURES, CREATOR_NUMERIC_FEATURES
+
+    if list(state.get("numeric_columns", ())) != list(CREATOR_NUMERIC_FEATURES):
+        raise ModelArtifactCompatibilityError("Model numeric feature columns do not match current code.")
+    if list(state.get("categorical_columns", ())) != list(CREATOR_CATEGORICAL_FEATURES):
+        raise ModelArtifactCompatibilityError("Model categorical feature columns do not match current code.")
+    feature_names = list(bundle.get("feature_names", ()))
+    if feature_names != expanded_creator_feature_names(state):
+        raise ModelArtifactCompatibilityError("Model encoded feature order does not match its preprocessor state.")
+    if not isinstance(bundle.get("training_provenance"), Mapping):
+        raise ModelArtifactCompatibilityError("Model training provenance is missing or invalid.")
+
+
+def _metadata_path_for(model_path: str | Path) -> Path:
+    return Path(model_path).with_suffix(".meta.json")
+
+
+def model_artifact_cache_key(model_path: str | Path | None = None) -> tuple[Any, ...]:
+    """Fingerprint artifact and sidecar stats so either replacement invalidates caches."""
+    path = resolve_active_model_path(model_path)
+    model_stat = path.stat()
+    try:
+        metadata_stat = _metadata_path_for(path).stat()
+        metadata_fingerprint: tuple[int, int, int] | None = _model_fingerprint(metadata_stat)
+    except FileNotFoundError:
+        metadata_fingerprint = None
+    return (str(path.resolve()), _model_fingerprint(model_stat), metadata_fingerprint)
 
 
 def _to_finite_float(value: Any) -> float | None:
@@ -661,6 +759,17 @@ def train_creator_model(
 
     reliable_cv = bool(len(train_idx) >= 30 and len(feature_names) <= len(train_idx))
     metadata = loaded_dataset.get("metadata", {})
+    provenance = training_provenance(
+        metadata,
+        training_config={
+            "random_state": int(random_state),
+            "ridge_alpha": float(alpha),
+            "requested_test_size": float(test_size),
+            "actual_test_size": round(float(len(test_idx)) / float(len(examples)), 6),
+            "split_strategy": split_meta.get("strategy"),
+            "selected_model": winner,
+        },
+    )
     evaluation = {
         "dataset_version": metadata.get("dataset_version"),
         "is_synthetic": bool(metadata.get("is_synthetic", False)),
@@ -710,6 +819,11 @@ def train_creator_model(
     }
 
     return {
+        "artifact_contract_version": MODEL_ARTIFACT_CONTRACT_VERSION,
+        "feature_schema_version": CREATOR_FEATURE_SCHEMA_VERSION,
+        "feature_schema": creator_feature_schema_manifest(),
+        "feature_schema_fingerprint": creator_feature_schema_fingerprint(),
+        "training_provenance": provenance,
         "model_version": selected_version,
         "target_name": TARGET_NAME,
         "target_definition": TARGET_DEFINITION,
@@ -737,6 +851,7 @@ def save_creator_model(
     target_metadata_path = (
         Path(metadata_path) if metadata_path is not None else target_model_path.with_suffix(".meta.json")
     )
+    validate_creator_model_bundle(bundle)
     target_model_path.parent.mkdir(parents=True, exist_ok=True)
     target_metadata_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -752,7 +867,7 @@ def save_creator_model(
 
 _MODEL_CACHE_LOCK = threading.Lock()
 _MODEL_CACHE_GENERATION = 0
-_MODEL_CACHE: dict[str, tuple[tuple[int, int, int], int, dict[str, Any]]] = {}
+_MODEL_CACHE: dict[str, tuple[tuple[Any, ...], int, dict[str, Any]]] = {}
 _ACTIVE_MODEL_PATH: ContextVar[Path | None] = ContextVar("_ACTIVE_MODEL_PATH", default=None)
 
 
@@ -778,13 +893,53 @@ def _model_fingerprint(stat_result: Any) -> tuple[int, int, int]:
     return (int(stat_result.st_mtime_ns), int(stat_result.st_size), int(stat_result.st_ino))
 
 
-def load_creator_model(model_path: str | Path | None = None) -> dict[str, Any]:
-    """Load a previously saved creator performance model bundle."""
-    bundle = joblib.load(resolve_active_model_path(model_path))
+def _validate_sidecar_matches_bundle(bundle: Mapping[str, Any], sidecar: Mapping[str, Any]) -> None:
+    identity_keys = (
+        "artifact_contract_version",
+        "feature_schema_version",
+        "feature_schema",
+        "feature_schema_fingerprint",
+        "model_version",
+        "target_name",
+        "target_definition",
+        "feature_names",
+        "preprocessor_state",
+        "training_provenance",
+    )
+    for key in identity_keys:
+        if key not in sidecar or _normalize_json_value(sidecar.get(key)) != _normalize_json_value(bundle.get(key)):
+            raise ModelArtifactCompatibilityError(
+                f"Model metadata sidecar does not match artifact field '{key}'."
+            )
+    expected_sidecar = {
+        key: value for key, value in bundle.items() if key not in {"model", "baseline_model"}
+    }
+    if _normalize_json_value(sidecar) != _normalize_json_value(expected_sidecar):
+        raise ModelArtifactCompatibilityError("Model metadata sidecar content does not match artifact bundle.")
+
+
+def load_creator_model(
+    model_path: str | Path | None = None,
+    metadata_path: str | Path | None = None,
+) -> dict[str, Any]:
+    """Load and contract-check a creator model bundle and its JSON sidecar."""
+    resolved_path = resolve_active_model_path(model_path)
+    bundle = joblib.load(resolved_path)
+    if not isinstance(bundle, Mapping):
+        raise ModelArtifactCompatibilityError("Loaded model artifact is not a mapping.")
     required_keys = {"model", "preprocessor_state", "feature_names", "target_name", "model_version"}
     missing = required_keys - set(bundle.keys())
     if missing:
-        raise ValueError(f"Loaded model bundle is missing required keys: {sorted(missing)}")
+        raise ModelArtifactCompatibilityError(f"Loaded model bundle is missing required keys: {sorted(missing)}")
+    validate_creator_model_bundle(bundle)
+    sidecar_path = Path(metadata_path) if metadata_path is not None else _metadata_path_for(resolved_path)
+    try:
+        sidecar = json.loads(sidecar_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ModelArtifactCompatibilityError("Model metadata sidecar is missing or invalid.") from exc
+    if not isinstance(sidecar, Mapping):
+        raise ModelArtifactCompatibilityError("Model metadata sidecar is not an object.")
+    _validate_sidecar_matches_bundle(bundle, sidecar)
     return bundle
 
 
@@ -795,8 +950,7 @@ def load_creator_model_cached(model_path: str | Path | None = None) -> dict[str,
     """
     global _MODEL_CACHE_GENERATION
     path = resolve_active_model_path(model_path)
-    stat = path.stat()
-    fingerprint = _model_fingerprint(stat)
+    fingerprint = model_artifact_cache_key(path)
     resolved = str(path.resolve())
     with _MODEL_CACHE_LOCK:
         cached = _MODEL_CACHE.get(resolved)
@@ -835,7 +989,8 @@ def predict_creator_performance_raw(
     """Return the unclipped raw Ridge prediction and loaded bundle metadata."""
     loaded_bundle = load_creator_model(model_path) if bundle is None else bundle
     preprocessor = TabularPreprocessor.from_state_dict(loaded_bundle["preprocessor_state"])
-    transformed = preprocessor.transform([creator_features])
+    canonical_features = build_creator_model_features(creator_features)
+    transformed = preprocessor.transform([canonical_features])
     X = _dicts_to_matrix(transformed, loaded_bundle["feature_names"])
     raw_prediction = float(loaded_bundle["model"].predict(X)[0])
     return raw_prediction, dict(loaded_bundle)

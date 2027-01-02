@@ -44,7 +44,7 @@ function makeUniqueSlug(base: string, existingSlugs: Set<string>): string {
 }
 
 export function CampaignCreation() {
-  const { setActiveCampaignId } = useWorkflow();
+  const { setActiveCampaignId, refreshSharedData } = useWorkflow();
   const [brands, setBrands] = useState<Brand[]>([]);
   const [loadingBrands, setLoadingBrands] = useState(true);
   const [brandLoadError, setBrandLoadError] = useState<string | null>(null);
@@ -232,6 +232,7 @@ export function CampaignCreation() {
       });
       setCreatedCampaign(created);
       setActiveCampaignId(created.id);
+      await refreshSharedData();
       setName("");
       setExternalKey(`cmp-${Date.now().toString(36)}`);
       setNotes("");

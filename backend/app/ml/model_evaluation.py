@@ -16,16 +16,22 @@ from pathlib import Path
 from typing import Any
 
 from app.ml.campaign_model import predict_campaigns_from_dataset
-from app.ml.creator_model import DEFAULT_MODEL_PATH, load_creator_model
+from app.ml.creator_model import (
+    DEFAULT_MODEL_PATH,
+    MODEL_ARTIFACT_CONTRACT_VERSION,
+    load_creator_model,
+)
 from app.ml.feature_engineering import (
     GENERATOR_DATASET_VERSION,
     Dataset,
+    CREATOR_FEATURE_SCHEMA_VERSION,
+    creator_feature_schema_fingerprint,
     load_dataset,
     load_generator_training_dataset,
 )
 from app.ml.risk_model import FACTOR_WEIGHTS, assess_campaign_risk
 
-EVALUATION_VERSION = "m3.6-model-evaluation-v1"
+EVALUATION_VERSION = "m8-model-evaluation-v1"
 MODEL_STATUS_PRELIMINARY = "PRELIMINARY_NOT_PRODUCTION_READY"
 
 
@@ -178,6 +184,10 @@ def evaluate_creator_model(
     is_synthetic = bool(evaluation.get("is_synthetic", False))
     return {
         "model_version": loaded_bundle.get("model_version"),
+        "artifact_contract_version": loaded_bundle.get("artifact_contract_version"),
+        "feature_schema_version": loaded_bundle.get("feature_schema_version"),
+        "feature_schema_fingerprint": loaded_bundle.get("feature_schema_fingerprint"),
+        "training_provenance": loaded_bundle.get("training_provenance"),
         "algorithm": loaded_bundle.get("algorithm"),
         "baseline_algorithm": loaded_bundle.get("baseline_algorithm"),
         "target_name": loaded_bundle.get("target_name"),
@@ -465,6 +475,10 @@ def generate_evaluation_report(
     )
     return {
         "evaluation_version": EVALUATION_VERSION,
+        "artifact_contract_version": MODEL_ARTIFACT_CONTRACT_VERSION,
+        "feature_schema_version": CREATOR_FEATURE_SCHEMA_VERSION,
+        "feature_schema_fingerprint": creator_feature_schema_fingerprint(),
+        "training_provenance": loaded_bundle.get("training_provenance"),
         "dataset_version": loaded_dataset.get("metadata", {}).get("dataset_version"),
         "data_mode": "synthetic" if is_synthetic else "real",
         "is_synthetic": is_synthetic,
@@ -489,8 +503,11 @@ def generate_evaluation_report(
         "risk_assessment_summary": risk_summary,
         "limitations": [
             "Synthetic-data evaluation only; metrics do not represent real-world model accuracy.",
-            "Very small sample size (8 creator rows, 2 campaigns) cannot support reliable R² or error estimates.",
-            "M3.3 has 86 encoded features fit on 6 training rows; training metrics indicate interpolation.",
+            (
+                f"Creator holdout uses {creator_eval['sample_sizes']['test']} rows from "
+                f"{creator_eval['sample_sizes']['total']} examples and "
+                f"{creator_eval['sample_sizes']['encoded_features']} encoded features."
+            ),
             "Campaign-level evaluation overlaps with creators seen during M3.3 training.",
             "M3.5 risk thresholds are uncalibrated preliminary heuristics, not learned from historical losses.",
             "Model status is PRELIMINARY_NOT_PRODUCTION_READY until retrained and evaluated on real data.",

@@ -849,22 +849,30 @@ def _finalize_recommendation_with_adapter(
     adapter: CampaignExplanationAdapter | None = None,
     adapter_name: str | None = None,
     adapter_policy: AdapterExecutionPolicy | None = None,
+    enable_fallback: bool | None = None,
 ) -> tuple[RecommendationSummary, str | None]:
-    """Attach the Evidence Ledger and run the grounded explanation adapter with safe fallback."""
+    """Attach the Evidence Ledger and run the grounded explanation adapter with optional fallback."""
     registry_warning: str | None = None
     effective_policy = adapter_policy if adapter_policy is not None else resolve_adapter_policy()
+    from app.core.config import get_settings
+
+    try:
+        active_settings = get_settings()
+    except Exception:
+        active_settings = None
+
+    effective_fallback = (
+        bool(enable_fallback)
+        if enable_fallback is not None
+        else bool(getattr(active_settings, "llm_enable_fallback", True))
+    )
     if adapter is not None:
         active_adapter = adapter
     else:
-        from app.core.config import get_settings
-
-        try:
-            active_settings = get_settings()
-        except Exception:
-            active_settings = None
         active_adapter, registry_warning = default_adapter_registry.resolve(
             adapter_name,
             settings=active_settings,
+            allow_fallback=effective_fallback,
         )
         if registry_warning is not None:
             _log_workflow_event(
@@ -937,6 +945,16 @@ def _finalize_recommendation_with_adapter(
         })
         return recommendation, registry_warning
     except Exception as exc:
+        if not effective_fallback:
+            _log_workflow_event(
+                logging.ERROR,
+                "adapter_fail_closed",
+                request_id=_WORKFLOW_REQUEST_ID.get(),
+                error_category=ledger_stage,
+                error_type=type(exc).__name__,
+                attempts=attempts_used,
+            )
+            raise
         if ledger_stage == "evidence_ledger":
             adapter_warning = (
                 "Evidence ledger construction failed; deterministic grounded "
@@ -1044,6 +1062,7 @@ def generate_recommendation_node(
     adapter: CampaignExplanationAdapter | None = None,
     adapter_name: str | None = None,
     adapter_policy: AdapterExecutionPolicy | None = None,
+    enable_fallback: bool | None = None,
     creator_risk_assessment: Any = None,
     creator_risk_provider: CreatorRiskProvider | None = None,
 ) -> WorkflowUpdate:
@@ -1093,6 +1112,7 @@ def generate_recommendation_node(
         adapter=adapter,
         adapter_name=adapter_name,
         adapter_policy=adapter_policy,
+        enable_fallback=enable_fallback,
     )
 
     warnings = [*state.warnings, *recommendation.caveats]
@@ -1111,6 +1131,7 @@ def explain_campaign_results(
     adapter: CampaignExplanationAdapter | None = None,
     adapter_name: str | None = None,
     adapter_policy: AdapterExecutionPolicy | None = None,
+    enable_fallback: bool | None = None,
     creator_risk_provider: CreatorRiskProvider | None = None,
     request_id: str | None = None,
 ) -> CampaignExplanationResponse:
@@ -1318,6 +1339,7 @@ def explain_campaign_results(
             adapter=adapter,
             adapter_name=adapter_name if adapter_name is not None else validated.adapter_name,
             adapter_policy=adapter_policy,
+            enable_fallback=enable_fallback,
         )
     finally:
         _WORKFLOW_REQUEST_ID.reset(request_id_token)

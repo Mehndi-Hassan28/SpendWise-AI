@@ -62,7 +62,12 @@ export function CreatorDiscovery() {
   const [offset, setOffset] = useState(0);
   const limit = 18;
 
-  const { selectedCreatorIds: selectedIds, setSelectedCreatorIds: setSelectedIds, toggleCreatorId } = useWorkflow();
+  const {
+    selectedCreatorIds: selectedIds,
+    setSelectedCreatorIds: setSelectedIds,
+    toggleCreatorId,
+    refreshSharedData,
+  } = useWorkflow();
   const [activeCreator, setActiveCreator] = useState<CreatorDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [snapshotsByProfile, setSnapshotsByProfile] = useState<Record<string, MetricSnapshot[]>>({});
@@ -175,6 +180,7 @@ export function CreatorDiscovery() {
       setShowAddCreator(false);
       await loadCreators();
       await loadCreatorDetail(created.id);
+      await refreshSharedData();
     } catch (err) {
       setActionError(getErrorMessage(err));
     }
@@ -197,6 +203,7 @@ export function CreatorDiscovery() {
       setPHandle("");
       setShowAddProfile(false);
       await loadCreatorDetail(activeCreator.id);
+      await refreshSharedData();
     } catch (err) {
       setActionError(getErrorMessage(err));
     }
@@ -222,6 +229,7 @@ export function CreatorDiscovery() {
       setNotice("Metric snapshot saved.");
       setSnapProfileId("");
       await loadCreatorDetail(activeCreator.id);
+      await refreshSharedData();
     } catch (err) {
       setActionError(getErrorMessage(err));
     }
@@ -235,6 +243,7 @@ export function CreatorDiscovery() {
       setNotice("Creator deactivated.");
       await loadCreators();
       await loadCreatorDetail(creatorId);
+      await refreshSharedData();
     } catch (err) {
       setActionError(getErrorMessage(err));
     }
@@ -248,6 +257,7 @@ export function CreatorDiscovery() {
       await deactivateCreatorProfile(profileId);
       setNotice("Profile deactivated.");
       await loadCreatorDetail(activeCreator.id);
+      await refreshSharedData();
     } catch (err) {
       setActionError(getErrorMessage(err));
     }
@@ -260,8 +270,7 @@ export function CreatorDiscovery() {
     try {
       const latest = (snapshotsByProfile[profile.id] ?? [])[0] ?? null;
       const req = buildCreatorPredictionInput(activeCreator, profile, latest);
-      const { creator_id: _cid, agreed_fee_usd: _fee, ...features } = req;
-      void _cid;
+      const { agreed_fee_usd: _fee, ...features } = req;
       void _fee;
       const pred = await predictCreator(features);
       setPredictionByProfile((prev) => ({ ...prev, [profile.id]: pred }));

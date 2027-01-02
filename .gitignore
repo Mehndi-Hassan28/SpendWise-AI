@@ -58,7 +58,7 @@ build/
 dist/
 develop-eggs/
 downloads/
-lib/
+/lib/
 lib64/
 parts/
 sdist/

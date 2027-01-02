@@ -162,8 +162,7 @@ export function InfluencerIntelView() {
     setPredictingId(row.creator.id);
     try {
       const input = buildCreatorPredictionInput(row.creator, row.profile, row.snapshot, activeCampaign);
-      const { creator_id: _cid, agreed_fee_usd: _fee, ...features } = input;
-      void _cid;
+      const { agreed_fee_usd: _fee, ...features } = input;
       void _fee;
       const res = await predictCreator(features);
       setPredictions((prev) => ({ ...prev, [row.creator.id]: res }));
@@ -183,8 +182,7 @@ export function InfluencerIntelView() {
       const results = await Promise.all(
         targets.map(async (row) => {
           const input = buildCreatorPredictionInput(row.creator, row.profile!, row.snapshot, activeCampaign);
-          const { creator_id: _cid, agreed_fee_usd: _fee, ...features } = input;
-          void _cid;
+          const { agreed_fee_usd: _fee, ...features } = input;
           void _fee;
           const res = await predictCreator(features);
           return [row.creator.id, res] as const;
@@ -351,7 +349,15 @@ export function InfluencerIntelView() {
                             {pred ? (
                               <span>
                                 <strong>{formatPercent(pred.predicted_value)}</strong>{" "}
-                                <span className="table-muted">prelim.</span>
+                                {pred.prediction_interval_low != null && pred.prediction_interval_high != null ? (
+                                  <div className="table-muted">
+                                    95% prediction interval: {formatPercent(pred.prediction_interval_low)}–{formatPercent(pred.prediction_interval_high)}
+                                  </div>
+                                ) : (
+                                  <span className="table-muted">
+                                    {pred.is_preliminary ? "Preliminary; interval unavailable" : "Interval unavailable"}
+                                  </span>
+                                )}
                               </span>
                             ) : (
                               <span className="table-muted">—</span>
@@ -388,10 +394,32 @@ export function InfluencerIntelView() {
                 <div className="card-heading">
                   <div>
                     <h2>Side-by-side comparison ({selectedRows.length})</h2>
-                    <p>Distinguishes observed snapshots from preliminary ML predictions.</p>
+                    <p>
+                      Observed snapshots and API-returned creator predictions
+                      {(() => {
+                        const firstPred = selectedRows.map((r) => predictions[r.creator.id]).find(Boolean);
+                        if (!firstPred) return ". Predictions are not available until requested.";
+                        const alg = firstPred.algorithm ? ` (${firstPred.algorithm})` : "";
+                        const unc = firstPred.residual_std_error != null ? ` · RSE ±${(firstPred.residual_std_error * 1.96 * 100).toFixed(2)} pts` : "";
+                        const provenance = firstPred.is_synthetic ? "synthetic data" : "non-synthetic data";
+                        const readiness = firstPred.is_preliminary ? "preliminary; not production-ready" : "production-ready";
+                        return `${alg}${unc} · ${provenance} · ${readiness}.`;
+                      })()}
+                    </p>
                   </div>
                   <div className="sw-action-group">
-                    <ProvenanceTag isSynthetic={selectedRows.some((r) => r.creator.is_synthetic)} isPreliminary={selectedRows.some((r) => Boolean(predictions[r.creator.id]))} />
+                    {(() => {
+                      const selectedPredictions = selectedRows
+                        .map((row) => predictions[row.creator.id])
+                        .filter((prediction): prediction is CreatorPredictionResponse => Boolean(prediction));
+                      return selectedPredictions.length > 0 ? (
+                        <ProvenanceTag
+                          isSynthetic={selectedPredictions.every((prediction) => prediction.is_synthetic)}
+                          isPreliminary={selectedPredictions.some((prediction) => prediction.is_preliminary)}
+                          dataSource={selectedPredictions.every((prediction) => prediction.is_synthetic) ? undefined : "prediction API"}
+                        />
+                      ) : null;
+                    })()}
                     <Link className="primary-button btn-sm" href="/ai-studio/budget-optimization">
                       Send to Budget Optimizer <ArrowRight size={13} />
                     </Link>
@@ -411,7 +439,14 @@ export function InfluencerIntelView() {
                             <dt>Pred. ER</dt>
                             <dd>
                               {pred ? (
-                                formatPercent(pred.predicted_value)
+                                <>
+                                  {formatPercent(pred.predicted_value)}
+                                  {pred.prediction_interval_low != null && pred.prediction_interval_high != null && (
+                                    <div className="table-muted" style={{ fontWeight: 400 }}>
+                                      {formatPercent(pred.prediction_interval_low)}–{formatPercent(pred.prediction_interval_high)}
+                                    </div>
+                                  )}
+                                </>
                               ) : (
                                 <button
                                   type="button"

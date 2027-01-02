@@ -482,22 +482,30 @@ class ExplanationAdapterRegistry:
         self,
         provider: str,
         settings: Any,
+        *,
+        allow_fallback: bool = True,
     ) -> tuple[CampaignExplanationAdapter, str | None]:
         raw_base_url = str(getattr(settings, "llm_base_url", "") or "").strip()
         base_url = raw_base_url or DEFAULT_PROVIDER_BASE_URLS.get(provider, "")
         api_key = _extract_secret(getattr(settings, "llm_api_key", ""))
         if not api_key and not is_local_base_url(base_url):
-            return (
-                MockCampaignExplanationAdapter(),
-                "LLM provider API key is not configured; using deterministic_mock fallback.",
-            )
+            message = "LLM provider API key is not configured; using deterministic_mock fallback."
+            if not allow_fallback:
+                raise AdapterConfigurationError(
+                    "LLM provider API key is not configured and fallback is disabled."
+                )
+            return MockCampaignExplanationAdapter(), message
         try:
             adapter = OpenAICompatibleExplanationAdapter.from_settings(
                 settings,
                 provider=provider,
             )
             return adapter, None
-        except Exception:
+        except Exception as exc:
+            if not allow_fallback:
+                raise AdapterConfigurationError(
+                    "Requested explanation adapter failed to initialize and fallback is disabled."
+                ) from exc
             return (
                 MockCampaignExplanationAdapter(),
                 "Requested explanation adapter failed to initialize; using deterministic_mock.",
@@ -508,21 +516,39 @@ class ExplanationAdapterRegistry:
         name: str | None = None,
         *,
         settings: Any | None = None,
+        allow_fallback: bool | None = None,
     ) -> tuple[CampaignExplanationAdapter, str | None]:
-        """Resolve a registered adapter, falling back safely to ``deterministic_mock``."""
+        """Resolve a registered adapter, falling back safely when ``allow_fallback`` is True."""
+        effective_fallback = (
+            bool(allow_fallback)
+            if allow_fallback is not None
+            else bool(getattr(settings, "llm_enable_fallback", True))
+            if settings is not None
+            else True
+        )
         if name is None or (isinstance(name, str) and not name.strip()):
             if settings is not None:
                 provider = str(getattr(settings, "llm_provider", "mock") or "mock").strip().lower()
                 if provider not in {"", "mock", DEFAULT_ADAPTER_NAME}:
                     if provider in OPENAI_COMPATIBLE_PROVIDER_ALIASES:
-                        return self._resolve_openai_compatible_with_settings(provider, settings)
+                        return self._resolve_openai_compatible_with_settings(
+                            provider, settings, allow_fallback=effective_fallback
+                        )
                     api_key = _extract_secret(getattr(settings, "llm_api_key", ""))
                     if not api_key:
+                        if not effective_fallback:
+                            raise AdapterConfigurationError(
+                                "LLM provider API key is not configured and fallback is disabled."
+                            )
                         return (
                             MockCampaignExplanationAdapter(),
                             "LLM provider API key is not configured; using deterministic_mock fallback.",
                         )
                     if provider not in self._factories:
+                        if not effective_fallback:
+                            raise AdapterConfigurationError(
+                                "Requested LLM provider adapter is unavailable and fallback is disabled."
+                            )
                         return (
                             MockCampaignExplanationAdapter(),
                             "Requested LLM provider adapter is unavailable; using deterministic_mock fallback.",
@@ -531,15 +557,25 @@ class ExplanationAdapterRegistry:
             if name is None or (isinstance(name, str) and not name.strip()):
                 return MockCampaignExplanationAdapter(), None
         if not isinstance(name, str):
+            if not effective_fallback:
+                raise AdapterConfigurationError(
+                    "Requested explanation adapter is unavailable and fallback is disabled."
+                )
             return (
                 MockCampaignExplanationAdapter(),
                 "Requested explanation adapter is unavailable; using deterministic_mock.",
             )
         normalized = name.strip()
         if normalized in OPENAI_COMPATIBLE_PROVIDER_ALIASES and settings is not None:
-            return self._resolve_openai_compatible_with_settings(normalized, settings)
+            return self._resolve_openai_compatible_with_settings(
+                normalized, settings, allow_fallback=effective_fallback
+            )
         factory = self._factories.get(normalized)
         if factory is None:
+            if not effective_fallback:
+                raise AdapterConfigurationError(
+                    "Requested explanation adapter is unavailable and fallback is disabled."
+                )
             return (
                 MockCampaignExplanationAdapter(),
                 "Requested explanation adapter is unavailable; using deterministic_mock.",
@@ -551,7 +587,11 @@ class ExplanationAdapterRegistry:
             if not isinstance(adapter_name, str) or not adapter_name.strip() or not callable(generate_fn):
                 raise AdapterPermanentError("Invalid adapter instance.")
             return adapter, None
-        except Exception:
+        except Exception as exc:
+            if not effective_fallback:
+                raise AdapterConfigurationError(
+                    "Requested explanation adapter failed to initialize and fallback is disabled."
+                ) from exc
             return (
                 MockCampaignExplanationAdapter(),
                 "Requested explanation adapter failed to initialize; using deterministic_mock.",

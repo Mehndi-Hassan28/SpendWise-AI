@@ -140,6 +140,7 @@ class FeatureEngineeringTests(unittest.TestCase):
                 {
                     "id": "s1",
                     "profile_id": "p1",
+                    "captured_at": "2026-02-28T00:00:00+00:00",
                     "followers_count": 50000,
                     "engagement_rate": "0.05",
                     "audience_authenticity_score": "0.80",
