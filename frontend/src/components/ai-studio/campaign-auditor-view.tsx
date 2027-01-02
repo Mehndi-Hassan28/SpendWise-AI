@@ -35,6 +35,10 @@ import { ErrorState } from "@/components/ui/error-state";
 import { LoadingState } from "@/components/ui/loading-state";
 import { StatCard } from "@/components/ui/stat-card";
 import { ProvenanceTag } from "@/components/workbench/provenance-tag";
+import {
+  hasPlatformProfile,
+  resolveWorkflowCreatorSelection,
+} from "@/lib/workflow-creator-selection";
 
 function formatFactorLabel(key: string): string {
   const labels: Record<string, string> = {
@@ -71,6 +75,7 @@ export function CampaignAuditorView() {
     activeCampaignId,
     creatorBundles,
     selectedCreatorIds,
+    ensureCreatorBundles,
     loadingData,
     dataError,
     refreshSharedData,
@@ -80,6 +85,7 @@ export function CampaignAuditorView() {
   const [results, setResults] = useState<CampaignResult[]>([]);
   const [loadingObserved, setLoadingObserved] = useState(false);
   const [observedError, setObservedError] = useState<string | null>(null);
+  const observedRequestRef = useRef(0);
 
   const [evalSummary, setEvalSummary] = useState<ModelEvaluationSummary | null>(null);
   const [showModelStats, setShowModelStats] = useState(false);
@@ -98,9 +104,12 @@ export function CampaignAuditorView() {
   }, [scrollSeq]);
 
   const loadObserved = useCallback(async (campaignId: string) => {
+    const requestId = ++observedRequestRef.current;
     if (!campaignId) {
       setParticipations([]);
       setResults([]);
+      setObservedError(null);
+      setLoadingObserved(false);
       return;
     }
     setLoadingObserved(true);
@@ -112,17 +121,25 @@ export function CampaignAuditorView() {
         listCampaignParticipations(campaignId, { limit: 100 }),
         listCampaignResults(campaignId, { limit: 100, sort_by: "measured_at", sort_order: "asc" }),
       ]);
+      if (requestId !== observedRequestRef.current) return;
       setParticipations(partRes.items);
       setResults(resRes.items);
     } catch (err) {
-      setObservedError(getErrorMessage(err));
+      if (requestId === observedRequestRef.current) {
+        setObservedError(getErrorMessage(err));
+      }
     } finally {
-      setLoadingObserved(false);
+      if (requestId === observedRequestRef.current) {
+        setLoadingObserved(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     void loadObserved(activeCampaignId);
+    return () => {
+      observedRequestRef.current += 1;
+    };
   }, [activeCampaignId, loadObserved]);
 
   useEffect(() => {
@@ -179,7 +196,30 @@ export function CampaignAuditorView() {
           ? selectedCreatorIds
           : creatorBundles.slice(0, 5).map((b) => b.creator.id);
 
-    const chosenBundles = creatorBundles.filter((b) => candidateIds.includes(b.creator.id));
+    let availableBundles = creatorBundles;
+    if (candidateIds.length > 0) {
+      try {
+        availableBundles = await ensureCreatorBundles(candidateIds);
+      } catch (err) {
+        setRunError(getErrorMessage(err));
+        setScrollSeq((n) => n + 1);
+        return;
+      }
+    }
+    const selection = resolveWorkflowCreatorSelection(
+      availableBundles,
+      candidateIds,
+      0,
+      hasPlatformProfile,
+    );
+    if (selection.missingIds.length > 0) {
+      setRunError(
+        `${selection.missingIds.length} campaign creator(s) could not be loaded. Refresh the workspace and try again.`,
+      );
+      setScrollSeq((n) => n + 1);
+      return;
+    }
+    const chosenBundles = selection.bundles;
     if (chosenBundles.length === 0) {
       setRunError("No matching creator profiles loaded to run forecast and risk audit.");
       setScrollSeq((n) => n + 1);

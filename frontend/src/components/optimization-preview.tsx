@@ -25,6 +25,10 @@ import {
   toNumber,
 } from "@/lib/workbench-utils";
 import { useWorkflow } from "@/components/workflow/workflow-context";
+import {
+  hasPlatformProfile,
+  resolveWorkflowCreatorSelection,
+} from "@/lib/workflow-creator-selection";
 import { ChartCard } from "@/components/ui/chart-card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
@@ -46,6 +50,7 @@ export function OptimizationPreview() {
     creatorBundles,
     activeCampaign,
     selectedCreatorIds,
+    ensureCreatorBundles,
     refreshSharedData,
   } = useWorkflow();
 
@@ -94,8 +99,8 @@ export function OptimizationPreview() {
     return creatorBundles;
   }, [creatorBundles, selectedCreatorIds]);
 
-  function buildProblem(): OptimizationProblemInput | null {
-    const candidates = effectiveBundles
+  function buildProblem(sourceBundles = effectiveBundles): OptimizationProblemInput | null {
+    const candidates = sourceBundles
       .map((b) => {
         const profile = b.creator.profiles.find((p) => p.is_active) ?? b.creator.profiles[0];
         if (!profile) return null;
@@ -162,7 +167,28 @@ export function OptimizationPreview() {
   async function handleOptimize() {
     setErrorMsg(null);
     setInfeasibleDetails([]);
-    const problem = buildProblem();
+    let sourceBundles = effectiveBundles;
+    try {
+      if (selectedCreatorIds.length > 0) {
+        sourceBundles = await ensureCreatorBundles(selectedCreatorIds);
+      }
+    } catch (err) {
+      setErrorMsg(getErrorMessage(err));
+      setScrollSeq((n) => n + 1);
+      return;
+    }
+    const selection = resolveWorkflowCreatorSelection(
+      sourceBundles,
+      selectedCreatorIds,
+      sourceBundles.length,
+      hasPlatformProfile,
+    );
+    if (selection.missingIds.length > 0) {
+      setErrorMsg(`${selection.missingIds.length} selected creator(s) have no platform profile. Update the shortlist and try again.`);
+      setScrollSeq((n) => n + 1);
+      return;
+    }
+    const problem = buildProblem(selection.bundles);
     if (!problem) {
       setScrollSeq((n) => n + 1);
       return;
@@ -194,7 +220,28 @@ export function OptimizationPreview() {
     setErrorMsg(null);
     setComparisonError(null);
     setInfeasibleDetails([]);
-    const problem = buildProblem();
+    let sourceBundles = effectiveBundles;
+    try {
+      if (selectedCreatorIds.length > 0) {
+        sourceBundles = await ensureCreatorBundles(selectedCreatorIds);
+      }
+    } catch (err) {
+      setErrorMsg(getErrorMessage(err));
+      setScrollSeq((n) => n + 1);
+      return;
+    }
+    const selection = resolveWorkflowCreatorSelection(
+      sourceBundles,
+      selectedCreatorIds,
+      sourceBundles.length,
+      hasPlatformProfile,
+    );
+    if (selection.missingIds.length > 0) {
+      setErrorMsg(`${selection.missingIds.length} selected creator(s) have no platform profile. Update the shortlist and try again.`);
+      setScrollSeq((n) => n + 1);
+      return;
+    }
+    const problem = buildProblem(selection.bundles);
     if (!problem) {
       setScrollSeq((n) => n + 1);
       return;
@@ -259,7 +306,7 @@ export function OptimizationPreview() {
                   type="button"
                   className="secondary-button"
                   onClick={() => void handleScenarios()}
-                  disabled={runningScenarios || effectiveBundles.length === 0}
+                  disabled={runningScenarios || (selectedCreatorIds.length === 0 && effectiveBundles.length === 0)}
                 >
                   <Layers size={14} /> {runningScenarios ? "Comparing…" : "Compare scenarios"}
                 </button>
@@ -267,7 +314,7 @@ export function OptimizationPreview() {
                   type="button"
                   className="primary-button"
                   onClick={() => void handleOptimize()}
-                  disabled={running || effectiveBundles.length === 0}
+                  disabled={running || (selectedCreatorIds.length === 0 && effectiveBundles.length === 0)}
                 >
                   <Sparkles size={14} /> {running ? "Optimizing…" : "Optimize budget"}
                 </button>

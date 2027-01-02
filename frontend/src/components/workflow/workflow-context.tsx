@@ -21,6 +21,10 @@ import {
   type CreatorDetail,
   type MetricSnapshot,
 } from "@/lib/api";
+import {
+  creatorIdsToLoad,
+  mergeCreatorBundles,
+} from "@/lib/workflow-creator-selection";
 
 const STORAGE_KEY = "spendwise.workflow.v1";
 
@@ -50,6 +54,7 @@ interface WorkflowContextValue {
   toggleCreatorId: (id: string) => void;
   loadParticipationsIntoSelection: (campaignId: string) => Promise<void>;
   clearWorkflow: () => void;
+  ensureCreatorBundles: (creatorIds: string[]) => Promise<CreatorBundle[]>;
   refreshSharedData: () => Promise<void>;
   buildWorkflowHref: (path: string, overrides?: { campaignId?: string; creatorIds?: string[] }) => string;
 }
@@ -80,6 +85,21 @@ function writeStorage(value: StoredWorkflow): void {
   } catch {
     // Ignore storage quota or private-mode failures.
   }
+}
+
+async function loadCreatorBundle(creatorId: string): Promise<CreatorBundle> {
+  const creator = await getCreator(creatorId);
+  const snapPairs = await Promise.all(
+    creator.profiles.map(async (profile) => {
+      const response = await listProfileSnapshots(profile.id, {
+        limit: 1,
+        sort_by: "captured_at",
+        sort_order: "desc",
+      });
+      return [profile.id, response.items[0] ?? null] as const;
+    }),
+  );
+  return { creator, snapshotByProfile: Object.fromEntries(snapPairs) };
 }
 
 export function WorkflowProvider({ children }: { children: ReactNode }) {
@@ -142,6 +162,18 @@ export function WorkflowProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const ensureCreatorBundles = useCallback(async (creatorIds: string[]) => {
+    const uniqueIds = Array.from(new Set(creatorIds.filter(Boolean)));
+    const loadedIds = new Set(creatorBundles.map((bundle) => bundle.creator.id));
+    const missingIds = uniqueIds.filter((id) => !loadedIds.has(id));
+    if (missingIds.length === 0) return creatorBundles;
+
+    const additions = await Promise.all(missingIds.map(loadCreatorBundle));
+    const merged = mergeCreatorBundles(creatorBundles, additions);
+    setCreatorBundles((current) => mergeCreatorBundles(current, additions));
+    return merged;
+  }, [creatorBundles]);
+
   const refreshSharedData = useCallback(async () => {
     if (loadingRef.current) return;
     loadingRef.current = true;
@@ -156,22 +188,9 @@ export function WorkflowProvider({ children }: { children: ReactNode }) {
       setTotalCampaigns(campRes.total);
       setTotalCreators(creatorRes.total);
 
-      const loadedBundles = await Promise.all(
-        creatorRes.items.slice(0, 25).map(async (c) => {
-          const detail = await getCreator(c.id);
-          const snapPairs = await Promise.all(
-            detail.profiles.map(async (p) => {
-              const res = await listProfileSnapshots(p.id, {
-                limit: 1,
-                sort_by: "captured_at",
-                sort_order: "desc",
-              });
-              return [p.id, res.items[0] ?? null] as const;
-            }),
-          );
-          return { creator: detail, snapshotByProfile: Object.fromEntries(snapPairs) };
-        }),
-      );
+      const defaultCreatorIds = creatorRes.items.slice(0, 25).map((creator) => creator.id);
+      const creatorIds = creatorIdsToLoad(defaultCreatorIds, selectedCreatorIds);
+      const loadedBundles = await Promise.all(creatorIds.map(loadCreatorBundle));
       setCreatorBundles(loadedBundles);
       setDataLoaded(true);
     } catch (err) {
@@ -180,7 +199,18 @@ export function WorkflowProvider({ children }: { children: ReactNode }) {
       loadingRef.current = false;
       setLoadingData(false);
     }
-  }, []);
+  }, [selectedCreatorIds]);
+
+  // Explicit shortlists can contain creators outside the initial 25-item catalog
+  // slice. Hydrate those details before any workflow consumes the selection.
+  useEffect(() => {
+    if (!hydrated || !dataLoaded || selectedCreatorIds.length === 0) return;
+    const loadedIds = new Set(creatorBundles.map((bundle) => bundle.creator.id));
+    if (!selectedCreatorIds.some((id) => !loadedIds.has(id))) return;
+    void ensureCreatorBundles(selectedCreatorIds).catch((err) => {
+      setDataError(getErrorMessage(err));
+    });
+  }, [hydrated, dataLoaded, selectedCreatorIds, creatorBundles, ensureCreatorBundles]);
 
   // Load shared AI Studio data lazily when any consumer calls refreshSharedData or on first active campaign usage.
   useEffect(() => {
@@ -241,6 +271,7 @@ export function WorkflowProvider({ children }: { children: ReactNode }) {
       toggleCreatorId,
       loadParticipationsIntoSelection,
       clearWorkflow,
+      ensureCreatorBundles,
       refreshSharedData,
       buildWorkflowHref,
     }),
@@ -260,6 +291,7 @@ export function WorkflowProvider({ children }: { children: ReactNode }) {
       toggleCreatorId,
       loadParticipationsIntoSelection,
       clearWorkflow,
+      ensureCreatorBundles,
       refreshSharedData,
       buildWorkflowHref,
     ],

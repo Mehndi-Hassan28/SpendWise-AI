@@ -38,6 +38,11 @@ import {
   toNumber,
 } from "@/lib/workbench-utils";
 import { useWorkflow } from "@/components/workflow/workflow-context";
+import {
+  hasPlatformProfile,
+  resolveWorkflowCreatorSelection,
+  selectCampaignCategoryBundles,
+} from "@/lib/workflow-creator-selection";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { LoadingState } from "@/components/ui/loading-state";
@@ -135,6 +140,7 @@ export function TrendScoutView() {
     creatorBundles,
     activeCampaign,
     selectedCreatorIds,
+    ensureCreatorBundles,
     refreshSharedData,
   } = useWorkflow();
 
@@ -235,12 +241,35 @@ export function TrendScoutView() {
     setResult(null);
     setShowDetails(false);
 
+    let availableBundles = creatorBundles;
+    if (selectedCreatorIds.length > 0) {
+      try {
+        availableBundles = await ensureCreatorBundles(selectedCreatorIds);
+      } catch (err) {
+        setRunError(getErrorMessage(err));
+        setScrollSeq((n) => n + 1);
+        return;
+      }
+    }
+
+    const selected = resolveWorkflowCreatorSelection(
+      availableBundles,
+      selectedCreatorIds,
+      8,
+      hasPlatformProfile,
+    );
+    if (selected.missingIds.length > 0) {
+      setRunError(
+        `${selected.missingIds.length} shortlisted creator(s) could not be loaded. Refresh the workspace and try again.`,
+      );
+      setScrollSeq((n) => n + 1);
+      return;
+    }
+
     const pool = selectedCreatorIds.length > 0
-      ? creatorBundles.filter((b) => selectedCreatorIds.includes(b.creator.id))
-      : activeCampaign
-        ? creatorBundles.filter((b) => b.creator.primary_category.toLowerCase() === activeCampaign.target_category.toLowerCase())
-        : creatorBundles;
-    const chosen = pool.length > 0 ? pool : creatorBundles.slice(0, 8);
+      ? selected.bundles
+      : selectCampaignCategoryBundles(availableBundles, activeCampaign?.target_category, 8);
+    const chosen = pool;
 
     const predCreators = [];
     const optCandidates = [];
