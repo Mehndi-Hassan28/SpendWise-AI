@@ -10,10 +10,13 @@ import json
 import math
 from collections import defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import date
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from statistics import median
 from typing import Any
+
+from app.ml.creator_history import aggregate_creator_history
 
 CREATOR_NUMERIC_FEATURES = (
     "followers",
@@ -81,6 +84,12 @@ Dataset = Mapping[str, Any]
 FeatureRow = dict[str, Any]
 
 
+GENERATOR_DATASET_VERSION = "m2.1-generator-synthetic-v1"
+GENERATOR_RANDOM_SEED = 42
+GENERATOR_SEED_VERSION = "v1.0.0"
+GENERATOR_DATASET_AS_OF = datetime(2026, 12, 30, 0, 0, 0, tzinfo=timezone.utc)
+
+
 def default_dataset_path() -> Path:
     """Return the checked-in M3.1 fixture path."""
     return Path(__file__).resolve().parents[2] / "data" / "synthetic" / "creator_campaign_seed_v1.json"
@@ -90,6 +99,140 @@ def load_dataset(path: str | Path | None = None) -> dict[str, Any]:
     """Load a M3.1 JSON dataset bundle."""
     dataset_path = Path(path) if path is not None else default_dataset_path()
     return json.loads(dataset_path.read_text(encoding="utf-8"))
+
+
+def _serialize_scalar(value: Any) -> Any:
+    if isinstance(value, Decimal):
+        return float(value)
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc).isoformat()
+    if isinstance(value, date):
+        return value.isoformat()
+    if value is None or isinstance(value, (str, int, float, bool, dict, list)):
+        return value
+    return str(value)
+
+
+def _model_row_to_dict(instance: Any, fields: Sequence[str]) -> dict[str, Any]:
+    return {field: _serialize_scalar(getattr(instance, field)) for field in fields}
+
+
+def load_generator_training_dataset(
+    *,
+    random_seed: int = GENERATOR_RANDOM_SEED,
+    seed_version: str = GENERATOR_SEED_VERSION,
+    dataset_as_of: datetime = GENERATOR_DATASET_AS_OF,
+) -> dict[str, Any]:
+    """Build the reproducible synthetic training dataset from ``generate_synthetic_dataset()``.
+
+    Uses pinned deterministic defaults so retraining is independent of runtime
+    ``.env`` values. Output remains strictly synthetic (``is_synthetic=True``)
+    and must only be used for demonstration and pipeline validation.
+    """
+    from app.db.seed.generator import generate_synthetic_dataset
+
+    generated = generate_synthetic_dataset(
+        random_seed=random_seed,
+        seed_version=seed_version,
+        dataset_as_of=dataset_as_of,
+    )
+    brands = [
+        _model_row_to_dict(
+            row,
+            ("id", "name", "slug", "industry", "primary_region", "brand_safety_tier",
+             "typical_monthly_budget_usd", "currency", "is_synthetic", "data_source", "seed_version"),
+        )
+        for row in generated.brands
+    ]
+    creators = [
+        _model_row_to_dict(
+            row,
+            ("id", "external_key", "display_name", "primary_category", "country_code",
+             "primary_language", "brand_safety_score", "is_active", "is_synthetic",
+             "data_source", "seed_version"),
+        )
+        for row in generated.creators
+    ]
+    profiles = [
+        _model_row_to_dict(
+            row,
+            ("id", "creator_id", "platform", "handle", "profile_url", "niche", "tier",
+             "estimated_fee_usd", "min_fee_usd", "max_fee_usd", "currency",
+             "is_verified_account", "is_active", "is_synthetic", "data_source", "seed_version"),
+        )
+        for row in generated.creator_platform_profiles
+    ]
+    snapshots = [
+        _model_row_to_dict(
+            row,
+            ("id", "profile_id", "captured_at", "followers_count", "follower_growth_rate_30d",
+             "avg_views", "avg_likes", "avg_comments", "avg_shares", "engagement_rate",
+             "posts_last_30d", "engagement_volatility", "audience_authenticity_score",
+             "suspicious_spike_flag", "audience_summary", "is_synthetic", "data_source", "seed_version"),
+        )
+        for row in generated.creator_metric_snapshots
+    ]
+    campaigns = [
+        _model_row_to_dict(
+            row,
+            ("id", "brand_id", "external_key", "name", "objective", "status",
+             "target_category", "target_region", "target_platform", "budget_usd",
+             "risk_ceiling", "currency", "start_date", "end_date", "is_synthetic",
+             "data_source", "seed_version"),
+        )
+        for row in generated.campaigns
+    ]
+    participations = [
+        _model_row_to_dict(
+            row,
+            ("id", "campaign_id", "creator_id", "profile_id", "baseline_snapshot_id",
+             "status", "agreed_fee_usd", "deliverables_count", "content_format",
+             "is_exclusive", "currency", "is_synthetic", "data_source", "seed_version"),
+        )
+        for row in generated.campaign_participations
+    ]
+    results = [
+        _model_row_to_dict(
+            row,
+            ("id", "participation_id", "measurement_window", "is_final", "measured_at",
+             "attribution_model", "impressions", "reach", "engagements", "clicks",
+             "click_through_conversions", "view_through_conversions", "conversions",
+             "attributed_revenue_usd", "estimated_emv_usd", "currency", "created_at",
+             "is_synthetic", "data_source", "seed_version"),
+        )
+        for row in generated.campaign_results
+    ]
+    campaign_splits = {str(cid): str(split) for cid, split in generated.campaign_splits.items()}
+
+    return {
+        "metadata": {
+            "dataset_name": "SpendWise-AI deterministic synthetic generator dataset",
+            "dataset_version": GENERATOR_DATASET_VERSION,
+            "data_mode": "synthetic",
+            "is_synthetic": True,
+            "random_seed": int(random_seed),
+            "seed_version": seed_version,
+            "dataset_as_of": dataset_as_of.astimezone(timezone.utc).isoformat(),
+            "generated_at": dataset_as_of.astimezone(timezone.utc).isoformat(),
+            "description": (
+                "Deterministic calibrated synthetic dataset generated by app.db.seed.generator "
+                "for demonstration and ML pipeline validation only (no real-world metrics)."
+            ),
+            "campaign_splits": campaign_splits,
+            "outcome_note": (
+                "Synthetic final campaign_results use impressions = round(avg_views * deliverables * "
+                "1.35 * match_bonus * exp(N(0, 0.28))) and engagements = round(impressions * "
+                "baseline_engagement_rate * U(0.75, 1.30) * authenticity)."
+            ),
+        },
+        "brands": brands,
+        "creators": creators,
+        "creator_platform_profiles": profiles,
+        "creator_metric_snapshots": snapshots,
+        "campaigns": campaigns,
+        "campaign_participations": participations,
+        "campaign_results": results,
+    }
 
 
 def _number(value: Any) -> float | None:
@@ -107,58 +250,32 @@ def _mean(values: Iterable[float | None]) -> float | None:
     return sum(present) / len(present) if present else None
 
 
-def _ratio(numerator: Any, denominator: Any) -> float | None:
-    top, bottom = _number(numerator), _number(denominator)
-    if top is None or bottom is None or bottom <= 0:
-        return None
-    return top / bottom
-
-
-def _result_metrics(result: Mapping[str, Any], participation: Mapping[str, Any]) -> dict[str, float | None]:
-    return {
-        "engagement_rate": _ratio(result.get("engagements"), result.get("impressions")),
-        "ctr": _ratio(result.get("clicks"), result.get("impressions")),
-        "conversion_rate": _ratio(result.get("conversions"), result.get("clicks")),
-        "roas": _ratio(result.get("attributed_revenue_usd"), participation.get("agreed_fee_usd")),
-    }
-
-
-def _is_before_date(end_date: Any, before_date: Any) -> bool:
-    """Return True only when both dates parse and end_date strictly precedes before_date."""
-    if not end_date or not before_date:
-        return False
-    try:
-        return date.fromisoformat(str(end_date)[:10]) < date.fromisoformat(str(before_date)[:10])
-    except ValueError:
-        return False
-
-
 def _history_for_creator(
     creator_id: str,
     before_date: Any,
     participations: Sequence[Mapping[str, Any]],
     campaigns_by_id: Mapping[str, Mapping[str, Any]],
     results_by_participation: Mapping[str, Sequence[Mapping[str, Any]]],
+    *,
+    target_campaign_id: str | None = None,
 ) -> dict[str, float | int | None]:
-    history: list[dict[str, float | None]] = []
+    history: list[dict[str, Any]] = []
     for participation in participations:
         campaign = campaigns_by_id.get(str(participation.get("campaign_id")))
-        if (
-            str(participation.get("creator_id")) != creator_id
-            or campaign is None
-            or not _is_before_date(campaign.get("end_date"), before_date)
-        ):
+        if str(participation.get("creator_id")) != creator_id or campaign is None:
             continue
         for result in results_by_participation.get(str(participation.get("id")), ()):
-            if result.get("is_final"):
-                history.append(_result_metrics(result, participation))
-    return {
-        "historical_campaign_count": len(history),
-        "historical_avg_engagement_rate": _mean(item["engagement_rate"] for item in history),
-        "historical_avg_ctr": _mean(item["ctr"] for item in history),
-        "historical_avg_conversion_rate": _mean(item["conversion_rate"] for item in history),
-        "historical_avg_roas": _mean(item["roas"] for item in history),
-    }
+            history.append({
+                **result,
+                "campaign_id": str(campaign.get("id")),
+                "campaign_end_date": campaign.get("end_date"),
+                "agreed_fee_usd": participation.get("agreed_fee_usd"),
+            })
+    return aggregate_creator_history(
+        history,
+        before_date,
+        target_campaign_id=target_campaign_id,
+    )
 
 
 def _trust_score(creator: Mapping[str, Any], snapshot: Mapping[str, Any]) -> float | None:
@@ -216,6 +333,7 @@ def build_creator_prediction_features(dataset: Dataset) -> list[FeatureRow]:
             indexes["participations"],
             indexes["campaigns"],
             indexes["results_by_participation"],
+            target_campaign_id=str(campaign["id"]),
         )
         trust = _trust_score(creator, snapshot)
         features: dict[str, Any] = {
@@ -259,27 +377,28 @@ def _campaign_history(
     campaigns: Sequence[Mapping[str, Any]],
     participations: Sequence[Mapping[str, Any]],
     results_by_participation: Mapping[str, Sequence[Mapping[str, Any]]],
+    *,
+    target_campaign_id: str | None = None,
 ) -> dict[str, float | int | None]:
-    previous_campaign_ids = {
-        str(campaign["id"])
-        for campaign in campaigns
-        if str(campaign.get("brand_id")) == brand_id
-        and _is_before_date(campaign.get("end_date"), before_date)
-    }
-    past_outcomes: list[dict[str, float | None]] = []
+    campaign_by_id = {str(campaign.get("id")): campaign for campaign in campaigns}
+    history: list[dict[str, Any]] = []
     for participation in participations:
-        if str(participation.get("campaign_id")) not in previous_campaign_ids:
+        campaign_id = str(participation.get("campaign_id"))
+        campaign = campaign_by_id.get(campaign_id)
+        if campaign is None or str(campaign.get("brand_id")) != brand_id:
             continue
         for result in results_by_participation.get(str(participation.get("id")), ()):
-            if result.get("is_final"):
-                past_outcomes.append(_result_metrics(result, participation))
-    return {
-        "historical_campaign_count": len(previous_campaign_ids),
-        "historical_avg_engagement_rate": _mean(row["engagement_rate"] for row in past_outcomes),
-        "historical_avg_ctr": _mean(row["ctr"] for row in past_outcomes),
-        "historical_avg_conversion_rate": _mean(row["conversion_rate"] for row in past_outcomes),
-        "historical_avg_roas": _mean(row["roas"] for row in past_outcomes),
-    }
+            history.append({
+                **result,
+                "campaign_id": campaign_id,
+                "campaign_end_date": campaign.get("end_date"),
+                "agreed_fee_usd": participation.get("agreed_fee_usd"),
+            })
+    return aggregate_creator_history(
+        history,
+        before_date,
+        target_campaign_id=target_campaign_id,
+    )
 
 
 def build_campaign_prediction_features(dataset: Dataset) -> list[FeatureRow]:
@@ -321,6 +440,7 @@ def build_campaign_prediction_features(dataset: Dataset) -> list[FeatureRow]:
             list(indexes["campaigns"].values()),
             indexes["participations"],
             indexes["results_by_participation"],
+            target_campaign_id=str(campaign.get("id")),
         )
         duration_days: float | None = None
         start_raw = campaign.get("start_date")

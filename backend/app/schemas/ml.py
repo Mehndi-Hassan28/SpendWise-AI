@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -16,6 +16,11 @@ class CreatorPredictionRequest(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    creator_id: str | None = Field(default=None, max_length=128)
+    campaign_id: str | None = Field(default=None, max_length=128)
+    as_of_date: date | None = Field(default=None)
+    snapshot_captured_at: datetime | None = Field(default=None)
 
     followers: float | None = Field(default=None, ge=0)
     follower_growth_rate_30d: float | None = Field(default=None)

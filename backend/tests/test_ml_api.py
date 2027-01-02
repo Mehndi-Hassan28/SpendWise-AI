@@ -8,7 +8,12 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from app.ml.creator_model import DEFAULT_MODEL_PATH, MODEL_VERSION, TARGET_NAME
+from app.ml.creator_model import (
+    DEFAULT_MODEL_PATH,
+    RIDGE_MODEL_VERSION,
+    TARGET_NAME,
+    XGBOOST_MODEL_VERSION,
+)
 
 SAMPLE_CREATOR_PAYLOAD = {
     "followers": 42000,
@@ -54,6 +59,7 @@ SAMPLE_CAMPAIGN_PAYLOAD = {
     "creators": [
         {
             "creator_id": "creator-a",
+            "snapshot_captured_at": "2026-06-30T12:00:00Z",
             "followers": 42000,
             "avg_views": 18000,
             "engagement_rate": 0.064,
@@ -65,6 +71,7 @@ SAMPLE_CAMPAIGN_PAYLOAD = {
         },
         {
             "creator_id": "creator-b",
+            "snapshot_captured_at": "2026-06-30T12:00:00Z",
             "followers": 186000,
             "avg_views": 74000,
             "engagement_rate": 0.047,
@@ -96,7 +103,7 @@ def test_predict_creator_returns_200_and_safe_structure(client: TestClient) -> N
         "uncertainty_method",
     }
     assert body["target"] == TARGET_NAME
-    assert body["model_version"] == MODEL_VERSION
+    assert body["model_version"] in {RIDGE_MODEL_VERSION, XGBOOST_MODEL_VERSION}
     assert body["is_preliminary"] is True
     assert body["is_synthetic"] is True
     assert math.isfinite(body["predicted_value"])

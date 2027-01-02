@@ -17,7 +17,12 @@ from typing import Any
 
 from app.ml.campaign_model import predict_campaigns_from_dataset
 from app.ml.creator_model import DEFAULT_MODEL_PATH, load_creator_model
-from app.ml.feature_engineering import Dataset, load_dataset
+from app.ml.feature_engineering import (
+    GENERATOR_DATASET_VERSION,
+    Dataset,
+    load_dataset,
+    load_generator_training_dataset,
+)
 from app.ml.risk_model import FACTOR_WEIGHTS, assess_campaign_risk
 
 EVALUATION_VERSION = "m3.6-model-evaluation-v1"
@@ -196,6 +201,10 @@ def evaluate_creator_model(
         "campaign_group_cv": group_cv_summary,
         "model_comparison": evaluation.get("model_comparison"),
         "uncertainty": loaded_bundle.get("uncertainty") or evaluation.get("uncertainty"),
+        "split_strategy": evaluation.get("split_strategy"),
+        "residual_diagnostics": evaluation.get("residual_diagnostics"),
+        "feature_importance": evaluation.get("feature_importance"),
+        "dataset_version": evaluation.get("dataset_version"),
     }
 
 
@@ -249,8 +258,13 @@ def evaluate_campaign_predictions(
     predictions: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Score M3.4 pre-outcome campaign predictions against separately loaded actuals."""
-    loaded_dataset = load_dataset() if dataset is None else dataset
     loaded_bundle = load_creator_model(model_path) if bundle is None else bundle
+    if dataset is not None:
+        loaded_dataset = dataset
+    elif loaded_bundle.get("evaluation", {}).get("dataset_version") == GENERATOR_DATASET_VERSION:
+        loaded_dataset = load_generator_training_dataset()
+    else:
+        loaded_dataset = load_dataset()
     campaign_predictions = (
         list(predictions)
         if predictions is not None
@@ -419,8 +433,13 @@ def generate_evaluation_report(
     model_path: str | Path = DEFAULT_MODEL_PATH,
 ) -> dict[str, Any]:
     """Build a structured M3.6 evaluation report covering M3.3, M3.4, and M3.5."""
-    loaded_dataset = load_dataset() if dataset is None else dataset
     loaded_bundle = load_creator_model(model_path) if bundle is None else bundle
+    if dataset is not None:
+        loaded_dataset = dataset
+    elif loaded_bundle.get("evaluation", {}).get("dataset_version") == GENERATOR_DATASET_VERSION:
+        loaded_dataset = load_generator_training_dataset()
+    else:
+        loaded_dataset = load_dataset()
 
     predictions = predict_campaigns_from_dataset(loaded_dataset, bundle=loaded_bundle)
     ceilings_by_id = {

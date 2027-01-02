@@ -30,6 +30,7 @@ def _sample_request(*, max_risk_score: float = 0.75, budget: float = 10000.0):
         "deliverables_count": 1,
         "followers": 45000,
         "avg_views": 12000,
+        "snapshot_captured_at": "2026-06-30T12:00:00Z",
         "avg_likes": 1800,
         "avg_comments": 95,
         "avg_shares": 45,
@@ -48,6 +49,7 @@ def _sample_request(*, max_risk_score: float = 0.75, budget: float = 10000.0):
                 "budget_usd": budget,
                 "risk_ceiling": max_risk_score,
                 "duration_days": 30,
+                "start_date": "2026-07-01",
                 "objective": "conversions",
                 "target_category": "beauty",
                 "target_region": "US",
@@ -67,6 +69,9 @@ def _sample_request(*, max_risk_score: float = 0.75, budget: float = 10000.0):
                 "min_creators": 1,
                 "max_risk_score": max_risk_score,
                 "require_active": True,
+                "start_date": "2026-07-01",
+                "end_date": "2026-07-30",
+                "campaign_duration_days": 30,
             },
             "candidates": [{**creator, "is_active": True, "is_synthetic": True}],
             "is_synthetic": True,
@@ -87,6 +92,9 @@ def _reset_limits():
 def test_agent_analyze_success_validation_and_infeasible(client: TestClient) -> None:
     # Validation error -> 422.
     assert client.post("/api/v1/agents/analyze", json={"bad": "payload"}).status_code == 422
+    unexpected_creator_field = _sample_request()
+    unexpected_creator_field["prediction_request"]["creators"][0]["suspicious_spike_flag"] = True
+    assert client.post("/api/v1/agents/analyze", json=unexpected_creator_field).status_code == 422
 
     # Valid run -> completed with grounded recommendation.
     resp = client.post("/api/v1/agents/analyze", json=_sample_request())

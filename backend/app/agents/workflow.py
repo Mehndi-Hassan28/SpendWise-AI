@@ -282,6 +282,7 @@ class RecommendationSummary(BaseModel):
     adapter_explanations: list[GroundedRecommendationExplanation] = Field(default_factory=list)
     adapter_warning: str | None = None
     evidence_ledger: EvidenceLedger | None = None
+    creator_risk_assessment: CreatorRiskAssessment | None = None
 
 
 class CampaignExplanationRequest(BaseModel):
@@ -603,7 +604,17 @@ def optimize_budget_node(state: CampaignAnalysisState) -> WorkflowUpdate:
             ],
         }
 
-    warnings = [*state.warnings, *(issue.message for issue in plan.warnings)]
+    # Strip the stale pre-inference warning emitted by validate_campaign_input_node
+    # once optimize_budget_node executes with ML predictions attached.
+    prior_warnings = [
+        w
+        for w in state.warnings
+        if not (
+            w.startswith("Objective '")
+            and w.endswith("requires M3.3 predictions before solving.")
+        )
+    ]
+    warnings = [*prior_warnings, *(issue.message for issue in plan.warnings)]
     if not plan.feasible:
         if plan.solver_status == "INFEASIBLE":
             message = "No feasible creator allocation satisfies the campaign constraints."
@@ -888,6 +899,7 @@ def _finalize_recommendation_with_adapter(
         recommendation = recommendation.model_copy(
             update={
                 "evidence_ledger": ledger,
+                "creator_risk_assessment": creator_risk_assessment,
                 "is_preliminary": ledger.is_preliminary,
                 "provenance_label": ledger.provenance_label,
                 "caveats": list(dict.fromkeys(updated_caveats)),

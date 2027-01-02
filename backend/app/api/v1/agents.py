@@ -9,6 +9,7 @@ import time
 
 from fastapi import APIRouter, Depends, Request
 from pydantic import ValidationError
+from sqlalchemy.orm import Session
 
 from app.api.v1.auth_deps import compute_rate_limit, get_current_principal
 from app.agents.workflow import (
@@ -20,6 +21,12 @@ from app.agents.workflow import (
     explain_campaign_results,
 )
 from app.core.errors import BadRequestError, ServiceUnavailableError
+from app.ml.creator_history import (
+    enrich_optimization_problem,
+    get_optional_db,
+    resolve_campaign_start,
+    safe_enrich_creator_inputs,
+)
 from app.ml.creator_model import use_model_path
 
 logger = logging.getLogger(__name__)
@@ -64,6 +71,7 @@ def _log_api_failure(
 def analyze_campaign(
     payload: CampaignAnalysisRequest,
     request: Request,
+    db: Session | None = Depends(get_optional_db),
 ) -> CampaignAnalysisState:
     """Invoke the existing synchronous LangGraph workflow using configured model path."""
     configured = getattr(request.app.state, "ml_model_path", None)
@@ -71,8 +79,37 @@ def analyze_campaign(
     request_id = getattr(request.state, "request_id", None)
     started = time.monotonic()
     try:
+        campaign = payload.prediction_request.campaign
+        target_start = resolve_campaign_start(
+            db,
+            explicit_start=campaign.start_date,
+            campaign_id=campaign.campaign_id,
+        )
+        enriched_creators = safe_enrich_creator_inputs(
+            db,
+            [creator.model_dump(mode="python", exclude_none=True) for creator in payload.prediction_request.creators],
+            target_start=target_start,
+            target_campaign_id=campaign.campaign_id,
+        )
+        creator_input_type = type(payload.prediction_request.creators[0])
+        creator_input_fields = creator_input_type.model_fields
+        prediction_request = payload.prediction_request.model_copy(update={
+            "creators": [
+                # Shared enrichment also returns optimizer-only fields; project its
+                # derived values onto this endpoint's strict prediction schema.
+                creator_input_type.model_validate({
+                    key: value for key, value in item.items() if key in creator_input_fields
+                })
+                for item in enriched_creators
+            ]
+        })
+        optimization_problem = enrich_optimization_problem(db, payload.optimization_problem)
+        enriched_payload = payload.model_copy(update={
+            "prediction_request": prediction_request,
+            "optimization_problem": optimization_problem,
+        })
         with use_model_path(model_path):
-            return execute_campaign_analysis_workflow(payload, request_id=request_id)
+            return execute_campaign_analysis_workflow(enriched_payload, request_id=request_id)
     except ValidationError as exc:
         _log_api_failure(
             endpoint="/agents/analyze",

@@ -9,22 +9,26 @@ from fastapi.testclient import TestClient
 
 
 def _request(*, objective="maximize_expected_engagements", constraints=None, candidates=None):
+    request_constraints = dict(constraints) if constraints is not None else {
+        "total_budget_usd": 4000,
+        "min_creators": 1,
+        "max_creators": 3,
+        "max_risk_score": 1.0,
+    }
+    request_constraints.setdefault("start_date", "2026-03-01")
+    request_constraints.setdefault("end_date", "2026-03-30")
     return {
         "problem": {
             "campaign_id": "api-opt-001",
             "optimization_objective": objective,
-            "constraints": constraints or {
-                "total_budget_usd": 4000,
-                "min_creators": 1,
-                "max_creators": 3,
-                "max_risk_score": 1.0,
-            },
+            "constraints": request_constraints,
             "candidates": candidates or [
                 {
                     "creator_id": "c1", "platform": "instagram",
                     "primary_category": "beauty", "niche": "beauty", "tier": "micro",
                     "estimated_fee_usd": 700, "min_fee_usd": 500,
                     "max_fee_usd": 1500, "avg_views": 12000,
+                    "snapshot_captured_at": "2026-02-28T12:00:00Z",
                     "engagement_rate": .06, "trust_score": .9,
                     "brand_safety_score": .9, "audience_authenticity_score": .9,
                 },
@@ -33,6 +37,7 @@ def _request(*, objective="maximize_expected_engagements", constraints=None, can
                     "primary_category": "beauty", "niche": "beauty", "tier": "mid",
                     "estimated_fee_usd": 900, "min_fee_usd": 600,
                     "max_fee_usd": 1800, "avg_views": 20000,
+                    "snapshot_captured_at": "2026-02-28T12:00:00Z",
                     "engagement_rate": .04, "trust_score": .85,
                     "brand_safety_score": .9, "audience_authenticity_score": .85,
                 },
@@ -41,6 +46,7 @@ def _request(*, objective="maximize_expected_engagements", constraints=None, can
                     "primary_category": "beauty", "niche": "beauty", "tier": "nano",
                     "estimated_fee_usd": 500, "min_fee_usd": 400,
                     "max_fee_usd": 1000, "avg_views": 8000,
+                    "snapshot_captured_at": "2026-02-28T12:00:00Z",
                     "engagement_rate": .08, "trust_score": .9,
                     "brand_safety_score": .95, "audience_authenticity_score": .9,
                 },

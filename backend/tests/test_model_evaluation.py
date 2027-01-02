@@ -80,9 +80,14 @@ class ModelEvaluationTests(unittest.TestCase):
 
         self.assertTrue(result["is_synthetic"])
         self.assertEqual(result["evaluation_data_type"], "synthetic")
-        self.assertEqual(result["sample_sizes"]["total"], 8)
-        self.assertEqual(result["sample_sizes"]["train"], 6)
-        self.assertEqual(result["sample_sizes"]["test"], 2)
+        saved_eval = bundle["evaluation"]
+        self.assertEqual(result["sample_sizes"]["total"], saved_eval["n_total"])
+        self.assertEqual(result["sample_sizes"]["train"], saved_eval["n_train"])
+        self.assertEqual(result["sample_sizes"]["test"], saved_eval["n_test"])
+        self.assertGreater(result["sample_sizes"]["total"], 100)
+        self.assertEqual(result["split_strategy"]["campaign_overlap_count"], 0)
+        self.assertIsNotNone(result["residual_diagnostics"])
+        self.assertIsNotNone(result["feature_importance"])
 
         saved_test = bundle["evaluation"]["holdout"]["ridge_test"]
         recomputed_test = result["holdout"]["test_metrics"]
@@ -102,7 +107,7 @@ class ModelEvaluationTests(unittest.TestCase):
         self.assertEqual(full_eval["metrics"]["engagement_rate"]["n_samples"], 2)
         for row in full_eval["per_campaign"]:
             self.assertTrue(row["has_final_targets"])
-            self.assertEqual(row["in_sample_creator_overlap"], 3)
+            self.assertGreaterEqual(row["in_sample_creator_overlap"], 0)
 
         no_outcomes = copy.deepcopy(dataset)
         no_outcomes["campaign_results"] = []

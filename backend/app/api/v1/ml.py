@@ -7,9 +7,15 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, Request
+from sqlalchemy.orm import Session
 
 from app.api.v1.auth_deps import compute_rate_limit, get_current_principal
 from app.core.errors import BadRequestError, ServiceUnavailableError
+from app.ml.creator_history import (
+    get_optional_db,
+    resolve_campaign_start,
+    safe_enrich_creator_inputs,
+)
 from app.ml.campaign_model import predict_campaign_performance
 from app.ml.creator_model import (
     DEFAULT_MODEL_PATH,
@@ -106,6 +112,10 @@ def _sanitize_evaluation_report(report: dict[str, Any]) -> dict[str, Any]:
         "campaign_group_cv": group_cv,
         "model_comparison": creator_eval.get("model_comparison"),
         "uncertainty": creator_eval.get("uncertainty"),
+        "split_strategy": creator_eval.get("split_strategy"),
+        "residual_diagnostics": creator_eval.get("residual_diagnostics"),
+        "feature_importance": creator_eval.get("feature_importance"),
+        "dataset_version": creator_eval.get("dataset_version"),
     }
     sanitized_campaign_eval: dict[str, Any] = {
         "campaign_count": campaign_eval.get("campaign_count"),
@@ -152,10 +162,21 @@ def _sanitize_evaluation_report(report: dict[str, Any]) -> dict[str, Any]:
 def predict_creator(
     payload: CreatorPredictionRequest,
     request: Request,
+    db: Session | None = Depends(get_optional_db),
 ) -> CreatorPredictionResponse:
     """Predict ``campaign_engagement_rate`` for a single creator feature payload."""
     bundle = _load_model_bundle_safely(request)
-    features = payload.model_dump(exclude_none=True)
+    target_start = resolve_campaign_start(
+        db,
+        explicit_start=payload.as_of_date,
+        campaign_id=payload.campaign_id,
+    )
+    features = safe_enrich_creator_inputs(
+        db,
+        [payload.model_dump(mode="python", exclude_none=True)],
+        target_start=target_start,
+        target_campaign_id=payload.campaign_id,
+    )[0]
     try:
         result = predict_creator_performance(features, bundle=bundle)
     except ValueError as exc:
@@ -189,11 +210,22 @@ def predict_creator(
 def predict_campaign(
     payload: CampaignPredictionRequest,
     request: Request,
+    db: Session | None = Depends(get_optional_db),
 ) -> CampaignPredictionResponse:
     """Predict campaign-level expected impressions, engagements, and engagement rate."""
     bundle = _load_model_bundle_safely(request)
     campaign_dict = payload.campaign.model_dump(mode="json", exclude_none=True)
-    creator_dicts = [creator.model_dump(exclude_none=True) for creator in payload.creators]
+    target_start = resolve_campaign_start(
+        db,
+        explicit_start=payload.campaign.start_date,
+        campaign_id=payload.campaign.campaign_id,
+    )
+    creator_dicts = safe_enrich_creator_inputs(
+        db,
+        [creator.model_dump(mode="python", exclude_none=True) for creator in payload.creators],
+        target_start=target_start,
+        target_campaign_id=payload.campaign.campaign_id,
+    )
     try:
         result = predict_campaign_performance(campaign_dict, creator_dicts, bundle=bundle)
     except ValueError as exc:

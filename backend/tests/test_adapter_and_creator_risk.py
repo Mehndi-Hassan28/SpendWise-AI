@@ -251,6 +251,7 @@ def test_creator_risk_integration_valid_partial_and_distinct_from_campaign_risk(
     rec = update["recommendation"]
     ledger = rec.evidence_ledger
     assert ledger is not None
+    assert rec.creator_risk_assessment == creator_risk
 
     entry_full = ledger.get("risk:creator:org-creator-1")
     assert entry_full is not None
@@ -258,6 +259,7 @@ def test_creator_risk_integration_valid_partial_and_distinct_from_campaign_risk(
     assert entry_full.entity_id == "Org::Creator__1"
     assert "score 0.220" in entry_full.text
     assert "LOW" in entry_full.text
+    assert rec.creator_risk_assessment.creator_risks[0].supporting_metrics == {}
 
     # Partial item must NOT invent a risk score or level.
     entry_partial = ledger.get("risk:creator:creator-partial")
@@ -523,6 +525,9 @@ def test_historical_creator_risk_provider_scores_missing_data_and_graph_wiring(
     assert by_id["high-risk"].risk_level == "HIGH"
     assert by_id["high-risk"].risk_score is not None and by_id["high-risk"].risk_score >= 0.67
     assert "suspicious_spike_penalty" in (by_id["high-risk"].explanation or "")
+    assert by_id["high-risk"].supporting_metrics["engagement_volatility"] == pytest.approx(0.75)
+    assert by_id["high-risk"].supporting_metrics["trust_deficit"] == pytest.approx(0.70)
+    assert by_id["high-risk"].supporting_metrics["suspicious_spike_penalty"] > 0
 
     # Partial signals re-normalize cleanly without inventing missing metrics.
     assert by_id["partial"].risk_score == pytest.approx(0.40, abs=1e-6)
@@ -532,6 +537,7 @@ def test_historical_creator_risk_provider_scores_missing_data_and_graph_wiring(
     # Completely missing data must NOT fabricate a score or level.
     assert by_id["missing"].risk_score is None
     assert by_id["missing"].risk_level is None
+    assert by_id["missing"].supporting_metrics == {}
     assert "Insufficient creator metrics" in (by_id["missing"].explanation or "")
     assert len(assessment.warnings) == 1
 

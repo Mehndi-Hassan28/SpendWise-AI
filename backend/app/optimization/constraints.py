@@ -84,13 +84,20 @@ def _effective_creator_fee_bounds(creator: CandidateCreatorInput) -> tuple[float
     return float(min_fee), float(max_fee)
 
 
-def _relevance_indicator(niche: str | None, primary_category: str, target_category: str | None) -> float | None:
-    if not target_category:
+def _relevance_indicator(
+    niche: str | None,
+    primary_category: str,
+    target_categories: list[str] | str | None,
+) -> float | None:
+    if not target_categories:
         return None
     candidate = niche if niche else primary_category
     if not candidate:
         return None
-    return float(candidate.strip().casefold() == target_category.strip().casefold())
+    cand_norm = candidate.strip().casefold()
+    if isinstance(target_categories, str):
+        return float(cand_norm == target_categories.strip().casefold())
+    return float(any(cand_norm == cat.strip().casefold() for cat in target_categories if cat))
 
 
 def _risk_level_max_score(level: str) -> float:
@@ -193,10 +200,15 @@ def evaluate_creator_eligibility(
             "brand_safety_score": creator.brand_safety_score,
             "trust_score": creator.trust_score,
             "audience_relevance_score": _relevance_indicator(
-                creator.niche, creator.primary_category, target_category
+                creator.niche, creator.primary_category, target_categories
             ),
             "estimated_fee_usd": creator.estimated_fee_usd,
             "deliverables_count": float(creator.deliverables_count),
+            "historical_campaign_count": creator.historical_campaign_count,
+            "historical_avg_engagement_rate": creator.historical_avg_engagement_rate,
+            "historical_avg_ctr": creator.historical_avg_ctr,
+            "historical_avg_conversion_rate": creator.historical_avg_conversion_rate,
+            "historical_avg_roas": creator.historical_avg_roas,
             "platform": creator.platform,
             "tier": creator.tier,
             "primary_category": creator.primary_category,

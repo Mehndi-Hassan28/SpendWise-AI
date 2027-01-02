@@ -18,7 +18,12 @@ from app.ml.creator_model import (
     save_creator_model,
     train_creator_model,
 )
-from app.ml.feature_engineering import build_creator_prediction_features, load_dataset
+from app.ml.feature_engineering import (
+    GENERATOR_DATASET_VERSION,
+    build_creator_prediction_features,
+    load_dataset,
+    load_generator_training_dataset,
+)
 
 
 class CreatorModelTests(unittest.TestCase):
@@ -145,7 +150,7 @@ class CreatorModelTests(unittest.TestCase):
         self.assertEqual(uncertainty["method"], "out_of_fold_residual_std_error")
         self.assertIsNotNone(uncertainty["residual_std_error"])
         self.assertGreaterEqual(uncertainty["residual_std_error"], 0.0)
-        self.assertEqual(uncertainty["n_residuals"], 8)
+        self.assertEqual(uncertainty["n_residuals"], evaluation["n_train"])
 
         sample_features = build_creator_prediction_features(dataset)[0]["features"]
         pred = predict_creator_performance(sample_features, bundle=bundle)
@@ -155,3 +160,72 @@ class CreatorModelTests(unittest.TestCase):
         self.assertLessEqual(pred["prediction_interval_high"], 1.0)
         self.assertLessEqual(pred["prediction_interval_low"], pred["predicted_value"])
         self.assertGreaterEqual(pred["prediction_interval_high"], pred["predicted_value"])
+
+    def test_default_generator_dataset_temporal_split_and_no_campaign_overlap(self) -> None:
+        dataset = load_generator_training_dataset()
+        bundle = train_creator_model(dataset=None)
+        evaluation = bundle["evaluation"]
+
+        self.assertEqual(evaluation["dataset_version"], GENERATOR_DATASET_VERSION)
+        self.assertTrue(evaluation["is_synthetic"])
+        self.assertGreater(evaluation["n_total"], 100)
+        self.assertGreater(evaluation["n_train"], evaluation["n_features_encoded"])
+        self.assertGreater(evaluation["n_test"], 0)
+
+        split_meta = evaluation["split_strategy"]
+        self.assertEqual(split_meta["strategy"], "temporal_campaign_holdout")
+        self.assertTrue(split_meta["strictly_chronological"])
+        self.assertEqual(split_meta["campaign_overlap_count"], 0)
+
+        holdout = evaluation["holdout"]
+        self.assertTrue(
+            set(holdout["train_campaign_ids"]).isdisjoint(holdout["test_campaign_ids"])
+        )
+
+        cv = evaluation["campaign_group_cv"]
+        self.assertIsNotNone(cv)
+        self.assertEqual(cv["n_splits"], 5)
+        self.assertEqual(cv["campaign_overlap_count"], 0)
+
+        comparison = evaluation["model_comparison"]
+        self.assertTrue(comparison["reliable_cv"])
+        self.assertIn(comparison["winner"], {"ridge", "xgboost"})
+        self.assertIn("oof_validation", evaluation["residual_diagnostics"])
+        self.assertIn("temporal_holdout", evaluation["residual_diagnostics"])
+        self.assertGreater(len(evaluation["feature_importance"]["top_features"]), 0)
+
+        # Ensure changing holdout campaign targets cannot affect fitted model predictions.
+        test_campaigns = set(holdout["test_campaign_ids"])
+        test_part_ids = {
+            p["id"]
+            for p in dataset["campaign_participations"]
+            if p["campaign_id"] in test_campaigns
+        }
+        tampered = copy.deepcopy(dataset)
+        for result in tampered["campaign_results"]:
+            if result["participation_id"] in test_part_ids:
+                result["engagements"] = 1
+                result["impressions"] = 100000
+        retrained = train_creator_model(tampered)
+        sample_features = build_creator_prediction_features(dataset)[0]["features"]
+        self.assertAlmostEqual(
+            predict_creator_performance(sample_features, bundle=bundle)["predicted_value"],
+            predict_creator_performance(sample_features, bundle=retrained)["predicted_value"],
+            places=10,
+        )
+
+    def test_predictions_change_with_creator_inputs(self) -> None:
+        bundle = train_creator_model()
+        low_er = {
+            "platform": "instagram", "tier": "macro", "primary_category": "beauty",
+            "followers": 600000, "avg_views": 120000, "engagement_rate": 0.015,
+            "audience_authenticity_score": 0.72, "deliverables_count": 1, "estimated_fee_usd": 4500,
+        }
+        high_er = {
+            "platform": "instagram", "tier": "nano", "primary_category": "beauty",
+            "followers": 8000, "avg_views": 4000, "engagement_rate": 0.085,
+            "audience_authenticity_score": 0.96, "deliverables_count": 1, "estimated_fee_usd": 400,
+        }
+        p_low = predict_creator_performance(low_er, bundle=bundle)["predicted_value"]
+        p_high = predict_creator_performance(high_er, bundle=bundle)["predicted_value"]
+        self.assertGreater(p_high, p_low)

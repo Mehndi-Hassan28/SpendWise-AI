@@ -36,7 +36,7 @@ from app.ml.feature_engineering import (
     TabularPreprocessor,
     build_creator_prediction_features,
     creator_preprocessor,
-    load_dataset,
+    load_generator_training_dataset,
 )
 
 try:
@@ -91,6 +91,13 @@ def build_creator_training_examples(dataset: Dataset) -> list[dict[str, Any]]:
         if result.get("is_final"):
             final_results_by_participation[str(result.get("participation_id"))].append(result)
 
+    campaigns_by_id = {
+        str(campaign.get("id")): campaign
+        for campaign in dataset.get("campaigns", ())
+    }
+    raw_splits = dataset.get("metadata", {}).get("campaign_splits")
+    campaign_splits = raw_splits if isinstance(raw_splits, Mapping) else {}
+
     examples: list[dict[str, Any]] = []
     for row in build_creator_prediction_features(dataset):
         creator_id = str(row["creator_id"])
@@ -106,9 +113,13 @@ def build_creator_training_examples(dataset: Dataset) -> list[dict[str, Any]]:
         impressions = _to_finite_float(result.get("impressions"))
         if engagements is None or impressions is None or impressions <= 0:
             continue
+        campaign = campaigns_by_id.get(campaign_id, {})
         examples.append({
             "creator_id": creator_id,
             "campaign_id": campaign_id,
+            "campaign_start_date": str(campaign.get("start_date") or "")[:10] or None,
+            "campaign_end_date": str(campaign.get("end_date") or "")[:10] or None,
+            "campaign_split": str(campaign_splits.get(campaign_id)) if campaign_id in campaign_splits else None,
             "features": row["features"],
             "target": engagements / impressions,
         })
@@ -180,6 +191,11 @@ def _compute_residual_std_error(
     residuals = true_arr - pred_arr
     denom = max(n - 1, 1)
     rse = float(math.sqrt(float(np.sum(residuals ** 2)) / denom))
+    sample_context = (
+        "from calibrated synthetic data (preliminary demonstration estimate)."
+        if n >= 30
+        else "approximate and preliminary due to small synthetic sample size."
+    )
     return {
         "method": method,
         "residual_std_error": rse,
@@ -187,8 +203,7 @@ def _compute_residual_std_error(
         "n_residuals": n,
         "note": (
             f"Symmetric +/- {PREDICTION_INTERVAL_Z} * residual_std_error interval clipped to [0, 1]. "
-            f"Computed from validation residuals ({method}); approximate and preliminary "
-            "due to small synthetic sample size."
+            f"Computed from validation residuals ({method}); {sample_context}"
         ),
     }
 
@@ -215,8 +230,12 @@ def _evaluate_group_kfold(
     all_xgb_pred: list[float] = []
     all_baseline_pred: list[float] = []
     folds: list[dict[str, Any]] = []
+    cv_campaign_overlap_count = 0
 
     for fold_idx, (train_idx, test_idx) in enumerate(splitter.split(indices, y_all, groups), start=1):
+        train_campaigns = set(groups[train_idx].tolist())
+        test_campaigns = set(groups[test_idx].tolist())
+        cv_campaign_overlap_count += len(train_campaigns & test_campaigns)
         train_features = [examples[i]["features"] for i in train_idx]
         test_features = [examples[i]["features"] for i in test_idx]
         y_train = y_all[train_idx]
@@ -241,7 +260,9 @@ def _evaluate_group_kfold(
 
         fold_entry: dict[str, Any] = {
             "fold": fold_idx,
-            "held_out_campaigns": sorted(set(groups[test_idx].tolist())),
+            "held_out_campaign_count": len(test_campaigns),
+            "held_out_campaigns": sorted(test_campaigns),
+            "campaign_overlap_count": len(train_campaigns & test_campaigns),
             "n_train": int(len(train_idx)),
             "n_test": int(len(test_idx)),
             "baseline": _regression_metrics(y_test, base_pred),
@@ -256,6 +277,7 @@ def _evaluate_group_kfold(
 
     result: dict[str, Any] = {
         "n_splits": n_splits,
+        "campaign_overlap_count": cv_campaign_overlap_count,
         "folds": folds,
         "overall_baseline": _regression_metrics(all_true, all_baseline_pred),
         "overall_ridge": _regression_metrics(all_true, all_ridge_pred),
@@ -266,6 +288,173 @@ def _evaluate_group_kfold(
         result["overall_xgboost"] = _regression_metrics(all_true, all_xgb_pred)
         result["_oof_xgboost_pred"] = all_xgb_pred
     return result
+
+
+def _compute_residual_diagnostics(
+    y_true: Sequence[float],
+    y_pred: Sequence[float],
+    *,
+    residual_std_error: float | None,
+    z_score: float = PREDICTION_INTERVAL_Z,
+) -> dict[str, Any] | None:
+    true_arr = np.asarray(y_true, dtype=np.float64)
+    pred_arr = np.asarray(y_pred, dtype=np.float64)
+    n = int(len(true_arr))
+    if n == 0:
+        return None
+    residuals = true_arr - pred_arr
+    within_pct: float | None = None
+    if residual_std_error is not None and residual_std_error >= 0.0:
+        margin = z_score * residual_std_error
+        within_pct = float(np.mean(np.abs(residuals) <= margin) * 100.0)
+    return {
+        "n_residuals": n,
+        "mean": float(np.mean(residuals)),
+        "std": float(np.std(residuals)),
+        "mae": float(np.mean(np.abs(residuals))),
+        "rmse": float(np.sqrt(np.mean(residuals ** 2))),
+        "min": float(np.min(residuals)),
+        "p05": float(np.percentile(residuals, 5)),
+        "median": float(np.median(residuals)),
+        "p95": float(np.percentile(residuals, 95)),
+        "max": float(np.max(residuals)),
+        "within_interval_pct": within_pct,
+    }
+
+
+def _extract_feature_importance(
+    model_key: str,
+    model: Any,
+    feature_names: Sequence[str],
+    *,
+    top_k: int = 15,
+) -> list[dict[str, Any]]:
+    """Return top-k feature importances (XGBoost gain/weight or Ridge std. |coef|)."""
+    if model_key == "xgboost" and hasattr(model, "feature_importances_"):
+        raw_scores = [float(val) for val in model.feature_importances_]
+        ranked = sorted(
+            zip(feature_names, raw_scores),
+            key=lambda pair: abs(pair[1]),
+            reverse=True,
+        )
+        return [
+            {
+                "feature": name,
+                "importance": round(score, 6),
+                "direction": "positive" if score >= 0 else "negative",
+                "metric": "xgb_gain_importance",
+            }
+            for name, score in ranked[:top_k]
+            if abs(score) > 0.0
+        ]
+    if model_key == "ridge" and hasattr(model, "named_steps") and "regressor" in model.named_steps:
+        coefs = [float(val) for val in model.named_steps["regressor"].coef_]
+        ranked = sorted(
+            zip(feature_names, coefs),
+            key=lambda pair: abs(pair[1]),
+            reverse=True,
+        )
+        return [
+            {
+                "feature": name,
+                "importance": round(abs(coef), 6),
+                "coefficient": round(coef, 6),
+                "direction": "positive" if coef >= 0 else "negative",
+                "metric": "ridge_abs_standardized_coef",
+            }
+            for name, coef in ranked[:top_k]
+            if abs(coef) > 0.0
+        ]
+    return []
+
+
+def _split_examples(
+    examples: Sequence[Mapping[str, Any]],
+    *,
+    test_size: float,
+    random_state: int,
+) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
+    """Split strictly by temporal campaign split when available; otherwise row split."""
+    train_val_idx = np.array(
+        [i for i, ex in enumerate(examples) if ex.get("campaign_split") in {"train", "validation"}],
+        dtype=np.int64,
+    )
+    test_split_idx = np.array(
+        [i for i, ex in enumerate(examples) if ex.get("campaign_split") == "test"],
+        dtype=np.int64,
+    )
+    if len(train_val_idx) >= 4 and len(test_split_idx) >= 1:
+        train_campaigns = {str(examples[i]["campaign_id"]) for i in train_val_idx}
+        test_campaigns = {str(examples[i]["campaign_id"]) for i in test_split_idx}
+        train_creators = {str(examples[i]["creator_id"]) for i in train_val_idx}
+        test_creators = {str(examples[i]["creator_id"]) for i in test_split_idx}
+        train_starts = sorted(
+            str(examples[i]["campaign_start_date"])
+            for i in train_val_idx
+            if examples[i].get("campaign_start_date")
+        )
+        train_ends = sorted(
+            str(examples[i]["campaign_end_date"])
+            for i in train_val_idx
+            if examples[i].get("campaign_end_date")
+        )
+        test_starts = sorted(
+            str(examples[i]["campaign_start_date"])
+            for i in test_split_idx
+            if examples[i].get("campaign_start_date")
+        )
+        test_ends = sorted(
+            str(examples[i]["campaign_end_date"])
+            for i in test_split_idx
+            if examples[i].get("campaign_end_date")
+        )
+        overlap_count = len(train_campaigns & test_campaigns)
+        strict_temporal = bool(
+            train_ends and test_starts and max(train_ends) <= min(test_starts)
+        )
+        split_meta = {
+            "strategy": "temporal_campaign_holdout",
+            "train_campaign_count": len(train_campaigns),
+            "test_campaign_count": len(test_campaigns),
+            "campaign_overlap_count": overlap_count,
+            "creator_overlap_count": len(train_creators & test_creators),
+            "strictly_chronological": strict_temporal,
+            "train_start_range": [train_starts[0], train_starts[-1]] if train_starts else None,
+            "train_end_range": [train_ends[0], train_ends[-1]] if train_ends else None,
+            "test_start_range": [test_starts[0], test_starts[-1]] if test_starts else None,
+            "test_end_range": [test_ends[0], test_ends[-1]] if test_ends else None,
+            "note": (
+                "CV and model selection run exclusively on train+validation campaigns "
+                "using GroupKFold by campaign_id; test campaigns are held out untouched."
+            ),
+        }
+        return train_val_idx, test_split_idx, split_meta
+
+    indices = np.arange(len(examples))
+    train_idx, test_idx = train_test_split(indices, test_size=test_size, random_state=random_state)
+    train_idx = np.sort(train_idx)
+    test_idx = np.sort(test_idx)
+    train_campaigns = {str(examples[i]["campaign_id"]) for i in train_idx}
+    test_campaigns = {str(examples[i]["campaign_id"]) for i in test_idx}
+    train_creators = {str(examples[i]["creator_id"]) for i in train_idx}
+    test_creators = {str(examples[i]["creator_id"]) for i in test_idx}
+    split_meta = {
+        "strategy": "random_row_holdout_fallback",
+        "train_campaign_count": len(train_campaigns),
+        "test_campaign_count": len(test_campaigns),
+        "campaign_overlap_count": len(train_campaigns & test_campaigns),
+        "creator_overlap_count": len(train_creators & test_creators),
+        "strictly_chronological": False,
+        "train_start_range": None,
+        "train_end_range": None,
+        "test_start_range": None,
+        "test_end_range": None,
+        "note": (
+            "Dataset lacked metadata.campaign_splits; fell back to deterministic "
+            "random row holdout (pipeline-validation fixture mode)."
+        ),
+    }
+    return train_idx, test_idx, split_meta
 
 
 def _select_winner(
@@ -305,17 +494,17 @@ def train_creator_model(
     Persists the winning model based on validation RMSE along with residual
     standard error for symmetric prediction intervals.
     """
-    loaded_dataset = load_dataset() if dataset is None else dataset
+    loaded_dataset = load_generator_training_dataset() if dataset is None else dataset
     examples = build_creator_training_examples(loaded_dataset)
     if len(examples) < 4:
         raise ValueError(f"Need at least 4 labeled creator examples to split and train; got {len(examples)}.")
 
-    indices = np.arange(len(examples))
     y_all = np.array([float(example["target"]) for example in examples], dtype=np.float64)
-    train_idx, test_idx = train_test_split(indices, test_size=test_size, random_state=random_state)
-    train_idx = np.sort(train_idx)
-    test_idx = np.sort(test_idx)
+    train_idx, test_idx, split_meta = _split_examples(
+        examples, test_size=test_size, random_state=random_state
+    )
 
+    train_examples = [examples[i] for i in train_idx]
     train_features = [examples[i]["features"] for i in train_idx]
     test_features = [examples[i]["features"] for i in test_idx]
     y_train = y_all[train_idx]
@@ -351,7 +540,8 @@ def train_creator_model(
         xgb_train_metrics = _regression_metrics(y_train, train_pred_xgb)
         xgb_test_metrics = _regression_metrics(y_test, test_pred_xgb)
 
-    group_cv_raw = _evaluate_group_kfold(examples, alpha=alpha, random_state=random_state)
+    # Run campaign-grouped CV strictly inside train_examples (never touches temporal holdout!).
+    group_cv_raw = _evaluate_group_kfold(train_examples, alpha=alpha, random_state=random_state)
     winner, selection_criterion = _select_winner(
         ridge_holdout=ridge_test_metrics,
         xgb_holdout=xgb_test_metrics,
@@ -360,7 +550,7 @@ def train_creator_model(
 
     if winner == "xgboost" and xgb_model is not None and test_pred_xgb is not None:
         selected_model = xgb_model
-        selected_algorithm = f"XGBRegressor(n_estimators=50, max_depth=2, learning_rate=0.05)"
+        selected_algorithm = "XGBRegressor(n_estimators=50, max_depth=2, learning_rate=0.05)"
         selected_version = XGBOOST_MODEL_VERSION
         selected_train_metrics = xgb_train_metrics
         selected_test_metrics = xgb_test_metrics
@@ -377,10 +567,16 @@ def train_creator_model(
         oof_winner_pred = group_cv_raw.get("_oof_ridge_pred") if group_cv_raw else None
 
     if group_cv_raw is not None and oof_winner_pred is not None:
+        oof_true = group_cv_raw["_oof_true"]
         uncertainty = _compute_residual_std_error(
-            group_cv_raw["_oof_true"],
+            oof_true,
             oof_winner_pred,
             method="out_of_fold_residual_std_error",
+        )
+        oof_residuals = _compute_residual_diagnostics(
+            oof_true,
+            oof_winner_pred,
+            residual_std_error=uncertainty.get("residual_std_error"),
         )
     else:
         uncertainty = _compute_residual_std_error(
@@ -388,6 +584,23 @@ def train_creator_model(
             selected_test_preds,
             method="holdout_residual_std_error",
         )
+        oof_residuals = None
+
+    holdout_residuals = _compute_residual_diagnostics(
+        y_test,
+        selected_test_preds,
+        residual_std_error=uncertainty.get("residual_std_error"),
+    )
+    feature_importance = {
+        "winner_model": winner,
+        "top_features": _extract_feature_importance(winner, selected_model, feature_names),
+        "ridge_top_features": _extract_feature_importance("ridge", ridge_model, feature_names),
+        **(
+            {"xgboost_top_features": _extract_feature_importance("xgboost", xgb_model, feature_names)}
+            if xgb_model is not None
+            else {}
+        ),
+    }
 
     group_cv: dict[str, Any] | None = None
     if group_cv_raw is not None:
@@ -410,8 +623,10 @@ def train_creator_model(
         test_predictions.append(row_pred)
 
     holdout_payload: dict[str, Any] = {
-        "train_creator_ids": [examples[i]["creator_id"] for i in train_idx],
-        "test_creator_ids": [examples[i]["creator_id"] for i in test_idx],
+        "train_creator_ids": sorted({examples[i]["creator_id"] for i in train_idx}),
+        "test_creator_ids": sorted({examples[i]["creator_id"] for i in test_idx}),
+        "train_campaign_ids": sorted({examples[i]["campaign_id"] for i in train_idx}),
+        "test_campaign_ids": sorted({examples[i]["campaign_id"] for i in test_idx}),
         "baseline_train": _regression_metrics(y_train, train_pred_baseline),
         "baseline_test": _regression_metrics(y_test, test_pred_baseline),
         "ridge_train": ridge_train_metrics,
@@ -444,6 +659,7 @@ def train_creator_model(
             "campaign_group_cv": group_cv.get("overall_xgboost") if group_cv else None,
         }
 
+    reliable_cv = bool(len(train_idx) >= 30 and len(feature_names) <= len(train_idx))
     metadata = loaded_dataset.get("metadata", {})
     evaluation = {
         "dataset_version": metadata.get("dataset_version"),
@@ -452,8 +668,9 @@ def train_creator_model(
         "n_train": int(len(train_idx)),
         "n_test": int(len(test_idx)),
         "n_features_encoded": int(len(feature_names)),
-        "test_size": float(test_size),
+        "test_size": round(float(len(test_idx)) / float(len(examples)), 6),
         "random_state": int(random_state),
+        "split_strategy": split_meta,
         "target_stats": {
             "min": float(np.min(y_all)),
             "max": float(np.max(y_all)),
@@ -467,21 +684,28 @@ def train_creator_model(
             "selection_criterion": selection_criterion,
             "xgboost_available": bool(HAS_XGBOOST),
             "xgboost_version": _XGBOOST_VERSION,
-            "reliable_cv": bool(len(examples) >= 30 and len(feature_names) <= len(train_idx)),
+            "reliable_cv": reliable_cv,
             "sample_size_warning": (
                 f"Dataset is too small/sparse for reliable CV ({len(examples)} rows, "
                 f"{len(train_idx)} train, {len(feature_names)} encoded features); "
                 "metrics are pipeline-validation checks only."
-                if len(examples) < 30 or len(feature_names) > len(train_idx)
+                if not reliable_cv
                 else None
             ),
             "candidates": candidates_comparison,
         },
         "uncertainty": uncertainty,
+        "residual_diagnostics": {
+            "oof_validation": oof_residuals,
+            "temporal_holdout": holdout_residuals,
+        },
+        "feature_importance": feature_importance,
         "limitations": [
-            "Preliminary pipeline-validation result only; not reliable for real-world accuracy claims.",
-            "Trained on a very small synthetic fixture where outcomes are deterministically derived.",
-            "Uncertainty bounds are symmetric residual standard error approximations from a tiny validation set.",
+            "Demonstration model trained exclusively on calibrated synthetic data (not real-world social metrics).",
+            "Real-world predictive accuracy has NOT been established; outputs are preliminary decision-support estimates only.",
+            "Symmetric +/- 1.96 * residual_std_error intervals assume homoscedastic residuals and are approximate.",
+            "Campaign impressions use a deterministic pre-campaign heuristic (avg_views * deliverables_count * 2); the synthetic generator uses 1.35 * match_bonus * lognormal noise.",
+            "Conversions, attributed revenue, EMV, and ROI are NOT predicted by ML.",
         ],
     }
 

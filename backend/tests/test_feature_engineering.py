@@ -246,6 +246,8 @@ class FeatureEngineeringTests(unittest.TestCase):
                     "id": "res_past_final",
                     "participation_id": "part_past",
                     "is_final": True,
+                    "measured_at": "2026-01-31T18:00:00+00:00",
+                    "created_at": "2026-01-31T18:01:00+00:00",
                     "impressions": 1000,
                     "engagements": 100,
                     "clicks": 50,
@@ -256,6 +258,8 @@ class FeatureEngineeringTests(unittest.TestCase):
                     "id": "res_past_interim",
                     "participation_id": "part_past",
                     "is_final": False,
+                    "measured_at": "2026-01-20T18:00:00+00:00",
+                    "created_at": "2026-01-20T18:01:00+00:00",
                     "impressions": 100,
                     "engagements": 99,
                     "clicks": 99,
@@ -266,6 +270,8 @@ class FeatureEngineeringTests(unittest.TestCase):
                     "id": "res_no_end",
                     "participation_id": "part_no_end",
                     "is_final": True,
+                    "measured_at": "2026-02-28T18:00:00+00:00",
+                    "created_at": "2026-02-28T18:01:00+00:00",
                     "impressions": 100,
                     "engagements": 99,
                     "clicks": 99,
@@ -276,6 +282,8 @@ class FeatureEngineeringTests(unittest.TestCase):
                     "id": "res_boundary",
                     "participation_id": "part_boundary",
                     "is_final": True,
+                    "measured_at": "2026-02-28T18:00:00+00:00",
+                    "created_at": "2026-02-28T18:01:00+00:00",
                     "impressions": 100,
                     "engagements": 99,
                     "clicks": 99,
@@ -375,3 +383,16 @@ class FeatureEngineeringTests(unittest.TestCase):
             self.assertEqual(row["historical_avg_roas__missing"], 1.0)
             for value in row.values():
                 self.assertTrue(math.isfinite(value))
+
+    def test_history_preprocessing_distinguishes_real_zero_from_missing(self) -> None:
+        preprocessor = TabularPreprocessor(["historical_avg_roas"], [])
+        transformed = preprocessor.fit_transform([
+            {"historical_avg_roas": 0.0},
+            {"historical_avg_roas": None},
+            {"historical_avg_roas": 2.0},
+        ])
+
+        self.assertEqual(transformed[0]["historical_avg_roas"], 0.0)
+        self.assertEqual(transformed[0]["historical_avg_roas__missing"], 0.0)
+        self.assertEqual(transformed[1]["historical_avg_roas__missing"], 1.0)
+        self.assertEqual(transformed[2]["historical_avg_roas__missing"], 0.0)

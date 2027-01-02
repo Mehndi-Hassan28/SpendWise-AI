@@ -39,6 +39,7 @@ class CreatorRiskItem(BaseModel):
     risk_score: float | None = Field(default=None, ge=0.0, le=1.0)
     risk_level: Literal["LOW", "MEDIUM", "HIGH"] | None = None
     explanation: str | None = Field(default=None, max_length=1000)
+    supporting_metrics: dict[str, float] = Field(default_factory=dict)
     source: str = Field(default="m3_creator_risk", min_length=1, max_length=64)
     is_preliminary: bool = True
     is_synthetic: bool | None = None
@@ -49,6 +50,8 @@ class CreatorRiskItem(BaseModel):
             raise ValueError("creator_id must not be blank.")
         if self.risk_score is not None and not math.isfinite(self.risk_score):
             raise ValueError("risk_score must be finite.")
+        if any(not math.isfinite(value) for value in self.supporting_metrics.values()):
+            raise ValueError("supporting_metrics values must be finite.")
         has_explanation = bool(self.explanation and self.explanation.strip())
         if self.risk_score is None and self.risk_level is None and not has_explanation:
             raise ValueError(
@@ -258,12 +261,15 @@ class HistoricalCreatorRiskProvider:
             6,
         )
         level = _score_to_risk_level(final_score)
+        signal_count = len(signals)
         details = [f"{name}={val:.3f}" for name, val in sorted(signals.items())]
+        supporting_metrics = dict(signals)
         if spike_flag:
             details.append(f"suspicious_spike_penalty={SUSPICIOUS_SPIKE_PENALTY:.2f}")
+            supporting_metrics["suspicious_spike_penalty"] = SUSPICIOUS_SPIKE_PENALTY
         total_possible = len(_HISTORICAL_RISK_WEIGHTS)
         explanation = (
-            f"Deterministic historical creator risk from {len(signals)}/{total_possible} "
+            f"Deterministic historical creator risk from {signal_count}/{total_possible} "
             f"signals ({', '.join(details)})."
         )
         return CreatorRiskItem(
@@ -271,6 +277,7 @@ class HistoricalCreatorRiskProvider:
             risk_score=final_score,
             risk_level=level,
             explanation=explanation,
+            supporting_metrics=supporting_metrics,
             source="m3_creator_risk",
             is_preliminary=True,
             is_synthetic=is_synthetic,
