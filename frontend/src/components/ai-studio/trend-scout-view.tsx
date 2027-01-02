@@ -43,6 +43,7 @@ import {
   resolveWorkflowCreatorSelection,
   selectCampaignCategoryBundles,
 } from "@/lib/workflow-creator-selection";
+import { resolveCampaignOptimizationRestrictions } from "@/lib/workflow-optimization-restrictions";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { LoadingState } from "@/components/ui/loading-state";
@@ -295,6 +296,15 @@ export function TrendScoutView() {
     const riskCap = activeCampaign ? toNumber(activeCampaign.risk_ceiling) : 0.45;
     const syntheticFlag = (activeCampaign?.is_synthetic ?? false) || optCandidates.some((c) => c.is_synthetic);
     const dataSource = syntheticFlag ? "synthetic" : "manual";
+    const restrictions = resolveCampaignOptimizationRestrictions(
+      activeCampaign?.target_platform,
+      activeCampaign?.target_category,
+    );
+    if (!restrictions.ok) {
+      setRunError(restrictions.error);
+      setScrollSeq((n) => n + 1);
+      return;
+    }
 
     setRunning(true);
     try {
@@ -327,6 +337,8 @@ export function TrendScoutView() {
             min_creators: 1,
             max_risk_score: riskCap,
             require_active: true,
+            allowed_platforms: restrictions.allowedPlatforms,
+            required_categories: restrictions.requiredCategories,
           },
           candidates: optCandidates,
           is_synthetic: syntheticFlag,

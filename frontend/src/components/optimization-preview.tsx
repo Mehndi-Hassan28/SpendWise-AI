@@ -29,6 +29,7 @@ import {
   hasPlatformProfile,
   resolveWorkflowCreatorSelection,
 } from "@/lib/workflow-creator-selection";
+import { resolveCampaignOptimizationRestrictions } from "@/lib/workflow-optimization-restrictions";
 import { ChartCard } from "@/components/ui/chart-card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
@@ -100,6 +101,16 @@ export function OptimizationPreview() {
   }, [creatorBundles, selectedCreatorIds]);
 
   function buildProblem(sourceBundles = effectiveBundles): OptimizationProblemInput | null {
+    const restrictions = resolveCampaignOptimizationRestrictions(
+      activeCampaign?.target_platform,
+      activeCampaign?.target_category,
+      allowedPlatforms,
+    );
+    if (!restrictions.ok) {
+      setErrorMsg(restrictions.error);
+      return null;
+    }
+
     const candidates = sourceBundles
       .map((b) => {
         const profile = b.creator.profiles.find((p) => p.is_active) ?? b.creator.profiles[0];
@@ -154,7 +165,8 @@ export function OptimizationPreview() {
         max_risk_score: parsedMaxRisk,
         max_risk_level: maxRiskLevel || null,
         max_budget_share_per_creator: parsedMaxShare,
-        allowed_platforms: allowedPlatforms.length > 0 ? allowedPlatforms : null,
+        allowed_platforms: restrictions.allowedPlatforms,
+        required_categories: restrictions.requiredCategories,
         require_active: true,
         exclude_suspicious_spike: excludeSpike,
       },
