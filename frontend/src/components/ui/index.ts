@@ -5,7 +5,6 @@ export { EmptyState } from "@/components/ui/empty-state";
 export { ErrorState } from "@/components/ui/error-state";
 export { LoadingState } from "@/components/ui/loading-state";
 export { PageHeader } from "@/components/ui/page-header";
-export { SearchBar } from "@/components/ui/search-bar";
 export { StatCard } from "@/components/ui/stat-card";
 export { StatusBadge } from "@/components/ui/status-badge";
 export type { StatusTone } from "@/components/ui/status-badge";

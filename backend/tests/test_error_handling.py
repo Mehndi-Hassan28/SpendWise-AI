@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, FastAPI, Query
 from fastapi.testclient import TestClient
+from sqlalchemy.exc import OperationalError
 
 from app.core.errors import ConflictError, NotFoundError
 
@@ -27,6 +28,14 @@ def _register_test_routes(app: FastAPI) -> None:
     @test_router.get("/boom")
     async def trigger_unhandled() -> None:
         raise RuntimeError("secret-db-password-leak-check")
+
+    @test_router.get("/db-down")
+    async def trigger_db_down() -> None:
+        raise OperationalError(
+            "SELECT 1",
+            params={"password": "secret-db-password"},
+            orig=OSError("failed to resolve host 'db'"),
+        )
 
     app.include_router(test_router)
 
@@ -97,4 +106,29 @@ def test_unhandled_exception_masks_internal_details(app: FastAPI) -> None:
         lowered = response.text.lower()
         assert "secret-db-password-leak-check" not in lowered
         assert "runtimeerror" not in lowered
+        assert "traceback" not in lowered
+
+
+def test_operational_error_returns_503_with_cors_and_masks_details(app: FastAPI) -> None:
+    """Database OperationalError should return 503 inside CORSMiddleware without leaking details."""
+    _register_test_routes(app)
+    with TestClient(app, raise_server_exceptions=False) as test_client:
+        response = test_client.get(
+            "/__test/db-down",
+            headers={"Origin": "http://localhost:3000", "X-Request-ID": "db-down-1"},
+        )
+        assert response.status_code == 503
+        assert response.headers.get("access-control-allow-origin") == "http://localhost:3000"
+        assert response.headers.get("access-control-allow-credentials") == "true"
+        assert response.headers["x-request-id"] == "db-down-1"
+
+        body = response.json()
+        assert body["error"]["code"] == "DATABASE_UNAVAILABLE"
+        assert body["error"]["message"] == "The database service is currently unavailable."
+        assert body["error"]["request_id"] == "db-down-1"
+
+        lowered = response.text.lower()
+        assert "secret-db-password" not in lowered
+        assert "resolve host" not in lowered
+        assert "select 1" not in lowered
         assert "traceback" not in lowered
