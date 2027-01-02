@@ -683,3 +683,13 @@ def test_recommendation_adapter_cannot_mutate_approved_fact_text():
     assert recommendation.adapter_name == "mutating_test_adapter"
     assert recommendation.adapter_explanations[0].text == trusted_first_point
     assert "9,999,999" not in recommendation.adapter_explanations[0].text
+
+
+def test_optimize_budget_node_clears_stale_pre_inference_ml_warning(monkeypatch):
+    stale = "Objective 'maximize_expected_engagements' requires M3.3 predictions before solving."
+    state = _ready_for_allocation().model_copy(update={"warnings": [stale, "Keep this warning."]})
+    monkeypatch.setattr(workflow, "allocate_campaign", lambda problem, attach_ml_predictions=True: _allocation_plan())
+    update = workflow.optimize_budget_node(state)
+    assert update["status"] == "optimized"
+    assert stale not in update["warnings"]
+    assert "Keep this warning." in update["warnings"]

@@ -241,15 +241,26 @@ export async function apiRequest<T>(
           .filter(Boolean)
           .slice(0, 3)
           .join(" • ") ?? "";
-      throw new ApiError({
-        message: errBody?.message
-          ? detailText && response.status === 422
+      let safeMessage: string;
+      if (response.status === 401 && normalizedPath !== "/auth/login") {
+        safeMessage = "Sign in required or your session expired. Please sign in to continue.";
+      } else if (response.status === 403) {
+        safeMessage = "You do not have permission to perform this action.";
+      } else if (response.status >= 500) {
+        safeMessage = "The backend service encountered an error. Please try again shortly.";
+      } else if (errBody?.message) {
+        safeMessage =
+          detailText && response.status === 422
             ? `${errBody.message} (${detailText})`
-            : errBody.message
-          : `Request failed with status ${response.status}.`,
+            : errBody.message;
+      } else {
+        safeMessage = `Request failed with status ${response.status}.`;
+      }
+      throw new ApiError({
+        message: safeMessage,
         status: response.status,
         code: errBody?.code ?? `HTTP_${response.status}`,
-        details: errBody?.details ?? null,
+        details: response.status >= 500 ? null : (errBody?.details ?? null),
         requestId: errBody?.request_id ?? null,
       });
     }
@@ -273,6 +284,14 @@ export async function apiRequest<T>(
     clearTimeout(timeout);
     if (signal) signal.removeEventListener("abort", onExternalAbort);
   }
+}
+
+export function isAuthError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 401;
+}
+
+export function isForbiddenError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 403;
 }
 
 export function getErrorMessage(error: unknown, fallback = "Unexpected error occurred."): string {

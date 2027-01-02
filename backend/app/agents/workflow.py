@@ -23,6 +23,7 @@ from langgraph.graph import END, START, StateGraph
 from app.agents.creator_risk import (
     CreatorRiskAssessment,
     CreatorRiskProvider,
+    HistoricalCreatorRiskProvider,
     resolve_optional_creator_risk,
 )
 from app.agents.evidence_ledger import (
@@ -281,6 +282,7 @@ class RecommendationSummary(BaseModel):
     adapter_explanations: list[GroundedRecommendationExplanation] = Field(default_factory=list)
     adapter_warning: str | None = None
     evidence_ledger: EvidenceLedger | None = None
+    creator_risk_assessment: CreatorRiskAssessment | None = None
 
 
 class CampaignExplanationRequest(BaseModel):
@@ -424,7 +426,9 @@ NODE_RESPONSIBILITIES: Mapping[WorkflowNodeName, str] = {
         "Call the M4.3 allocation service, which reuses M4.1 validation and M4.2 OR-Tools."
     ),
     "generate_recommendation": (
-        "Summarize verified outputs and their caveats deterministically; no LLM call."
+        "Compute deterministic creator-level risk via HistoricalCreatorRiskProvider and "
+        "select grounded evidence via the explanation adapter (deterministic_mock fallback "
+        "or configured OpenAI-compatible/Ollama endpoint)."
     ),
 }
 
@@ -600,7 +604,17 @@ def optimize_budget_node(state: CampaignAnalysisState) -> WorkflowUpdate:
             ],
         }
 
-    warnings = [*state.warnings, *(issue.message for issue in plan.warnings)]
+    # Strip the stale pre-inference warning emitted by validate_campaign_input_node
+    # once optimize_budget_node executes with ML predictions attached.
+    prior_warnings = [
+        w
+        for w in state.warnings
+        if not (
+            w.startswith("Objective '")
+            and w.endswith("requires M3.3 predictions before solving.")
+        )
+    ]
+    warnings = [*prior_warnings, *(issue.message for issue in plan.warnings)]
     if not plan.feasible:
         if plan.solver_status == "INFEASIBLE":
             message = "No feasible creator allocation satisfies the campaign constraints."
@@ -819,6 +833,8 @@ def _recommendation_adapter_input(
     *,
     state: CampaignAnalysisState | None = None,
 ) -> CampaignExplanationInput:
+    if state is None and recommendation.evidence_ledger is not None:
+        return recommendation.evidence_ledger.to_adapter_input()
     return build_evidence_ledger(recommendation, state).to_adapter_input()
 
 
@@ -833,22 +849,30 @@ def _finalize_recommendation_with_adapter(
     adapter: CampaignExplanationAdapter | None = None,
     adapter_name: str | None = None,
     adapter_policy: AdapterExecutionPolicy | None = None,
+    enable_fallback: bool | None = None,
 ) -> tuple[RecommendationSummary, str | None]:
-    """Attach the Evidence Ledger and run the grounded explanation adapter with safe fallback."""
+    """Attach the Evidence Ledger and run the grounded explanation adapter with optional fallback."""
     registry_warning: str | None = None
     effective_policy = adapter_policy if adapter_policy is not None else resolve_adapter_policy()
+    from app.core.config import get_settings
+
+    try:
+        active_settings = get_settings()
+    except Exception:
+        active_settings = None
+
+    effective_fallback = (
+        bool(enable_fallback)
+        if enable_fallback is not None
+        else bool(getattr(active_settings, "llm_enable_fallback", True))
+    )
     if adapter is not None:
         active_adapter = adapter
     else:
-        from app.core.config import get_settings
-
-        try:
-            active_settings = get_settings()
-        except Exception:
-            active_settings = None
         active_adapter, registry_warning = default_adapter_registry.resolve(
             adapter_name,
             settings=active_settings,
+            allow_fallback=effective_fallback,
         )
         if registry_warning is not None:
             _log_workflow_event(
@@ -883,6 +907,7 @@ def _finalize_recommendation_with_adapter(
         recommendation = recommendation.model_copy(
             update={
                 "evidence_ledger": ledger,
+                "creator_risk_assessment": creator_risk_assessment,
                 "is_preliminary": ledger.is_preliminary,
                 "provenance_label": ledger.provenance_label,
                 "caveats": list(dict.fromkeys(updated_caveats)),
@@ -920,6 +945,16 @@ def _finalize_recommendation_with_adapter(
         })
         return recommendation, registry_warning
     except Exception as exc:
+        if not effective_fallback:
+            _log_workflow_event(
+                logging.ERROR,
+                "adapter_fail_closed",
+                request_id=_WORKFLOW_REQUEST_ID.get(),
+                error_category=ledger_stage,
+                error_type=type(exc).__name__,
+                attempts=attempts_used,
+            )
+            raise
         if ledger_stage == "evidence_ledger":
             adapter_warning = (
                 "Evidence ledger construction failed; deterministic grounded "
@@ -1006,12 +1041,28 @@ def _finalize_recommendation_with_adapter(
         return recommendation, adapter_warning
 
 
+def _build_creator_risk_context(state: CampaignAnalysisState) -> dict[str, Any]:
+    """Assemble supplied creator metrics and provenance for creator-level risk scoring."""
+    return {
+        "is_synthetic": state.request.is_synthetic,
+        "creators": [
+            creator.model_dump(exclude_none=True)
+            for creator in state.request.prediction_request.creators
+        ],
+        "candidates": [
+            candidate.model_dump(exclude_none=True)
+            for candidate in state.request.optimization_problem.candidates
+        ],
+    }
+
+
 def generate_recommendation_node(
     state: CampaignAnalysisState,
     *,
     adapter: CampaignExplanationAdapter | None = None,
     adapter_name: str | None = None,
     adapter_policy: AdapterExecutionPolicy | None = None,
+    enable_fallback: bool | None = None,
     creator_risk_assessment: Any = None,
     creator_risk_provider: CreatorRiskProvider | None = None,
 ) -> WorkflowUpdate:
@@ -1030,10 +1081,16 @@ def generate_recommendation_node(
             f"Recommendation generation failed safely ({type(exc).__name__}).",
         )
 
+    effective_creator_risk_provider = (
+        creator_risk_provider
+        if creator_risk_provider is not None or creator_risk_assessment is not None
+        else HistoricalCreatorRiskProvider()
+    )
     resolved_creator_risk, cr_caveats, cr_error = resolve_optional_creator_risk(
         precomputed=creator_risk_assessment,
-        provider=creator_risk_provider,
+        provider=effective_creator_risk_provider,
         creator_ids=recommendation.selected_creator_ids,
+        context=_build_creator_risk_context(state),
         expected_is_synthetic=recommendation.is_synthetic,
     )
     if cr_error is not None:
@@ -1055,6 +1112,7 @@ def generate_recommendation_node(
         adapter=adapter,
         adapter_name=adapter_name,
         adapter_policy=adapter_policy,
+        enable_fallback=enable_fallback,
     )
 
     warnings = [*state.warnings, *recommendation.caveats]
@@ -1073,6 +1131,7 @@ def explain_campaign_results(
     adapter: CampaignExplanationAdapter | None = None,
     adapter_name: str | None = None,
     adapter_policy: AdapterExecutionPolicy | None = None,
+    enable_fallback: bool | None = None,
     creator_risk_provider: CreatorRiskProvider | None = None,
     request_id: str | None = None,
 ) -> CampaignExplanationResponse:
@@ -1280,6 +1339,7 @@ def explain_campaign_results(
             adapter=adapter,
             adapter_name=adapter_name if adapter_name is not None else validated.adapter_name,
             adapter_policy=adapter_policy,
+            enable_fallback=enable_fallback,
         )
     finally:
         _WORKFLOW_REQUEST_ID.reset(request_id_token)
@@ -1397,9 +1457,19 @@ def _graph_route(raw_state: CampaignAnalysisState | Mapping[str, Any]) -> Workfl
     return route_after_node(state)
 
 
-@lru_cache(maxsize=1)
-def build_campaign_analysis_graph():
-    """Build and cache the executable M5.4 LangGraph campaign workflow."""
+def _build_campaign_analysis_graph_uncached(
+    *,
+    creator_risk_provider: CreatorRiskProvider | None = None,
+):
+    """Compile the M5.4 LangGraph campaign workflow with an explicit creator-risk provider."""
+
+    active_creator_risk_provider = creator_risk_provider or HistoricalCreatorRiskProvider()
+
+    def _recommend_node(state: CampaignAnalysisState) -> WorkflowUpdate:
+        return generate_recommendation_node(
+            state,
+            creator_risk_provider=active_creator_risk_provider,
+        )
 
     builder = StateGraph(CampaignAnalysisState)
     node_functions: dict[WorkflowNodeName, WorkflowNode] = {
@@ -1407,7 +1477,7 @@ def build_campaign_analysis_graph():
         "predict_campaign": predict_campaign_node,
         "assess_campaign_risk": assess_campaign_risk_node,
         "optimize_budget": optimize_budget_node,
-        "generate_recommendation": generate_recommendation_node,
+        "generate_recommendation": _recommend_node,
     }
     for node_name in EXECUTABLE_NODE_NAMES:
         builder.add_node(node_name, _graph_node(node_name, node_functions[node_name]))
@@ -1424,6 +1494,29 @@ def build_campaign_analysis_graph():
             },
         )
     return builder.compile()
+
+
+@lru_cache(maxsize=1)
+def _build_default_campaign_analysis_graph():
+    return _build_campaign_analysis_graph_uncached(
+        creator_risk_provider=HistoricalCreatorRiskProvider()
+    )
+
+
+def build_campaign_analysis_graph(
+    *,
+    creator_risk_provider: CreatorRiskProvider | None = None,
+):
+    """Build and cache the executable M5.4 LangGraph campaign workflow.
+
+    Defaults to ``HistoricalCreatorRiskProvider`` so creator-level risk evidence
+    is computed deterministically without external paid APIs.
+    """
+    if creator_risk_provider is None:
+        return _build_default_campaign_analysis_graph()
+    return _build_campaign_analysis_graph_uncached(
+        creator_risk_provider=creator_risk_provider
+    )
 
 
 def execute_campaign_analysis_workflow(

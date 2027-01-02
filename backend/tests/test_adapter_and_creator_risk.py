@@ -20,7 +20,9 @@ from app.agents import (
     CreatorRiskItem,
     DEFAULT_ADAPTER_NAME,
     ExplanationAdapterRegistry,
+    HistoricalCreatorRiskProvider,
     MockCampaignExplanationAdapter,
+    build_campaign_analysis_graph,
     build_evidence_ledger,
     execute_adapter_with_policy,
     explain_campaign_results,
@@ -249,6 +251,7 @@ def test_creator_risk_integration_valid_partial_and_distinct_from_campaign_risk(
     rec = update["recommendation"]
     ledger = rec.evidence_ledger
     assert ledger is not None
+    assert rec.creator_risk_assessment == creator_risk
 
     entry_full = ledger.get("risk:creator:org-creator-1")
     assert entry_full is not None
@@ -256,6 +259,7 @@ def test_creator_risk_integration_valid_partial_and_distinct_from_campaign_risk(
     assert entry_full.entity_id == "Org::Creator__1"
     assert "score 0.220" in entry_full.text
     assert "LOW" in entry_full.text
+    assert rec.creator_risk_assessment.creator_risks[0].supporting_metrics == {}
 
     # Partial item must NOT invent a risk score or level.
     entry_partial = ledger.get("risk:creator:creator-partial")
@@ -477,3 +481,105 @@ def test_adapter_bulkhead_limits_workers_and_never_retries_timeouts(
     assert flaky.calls == 2
     assert out.selected_fact_ids == [adapter_input.facts[0].fact_id]
     assert limiter.active_count == 0
+
+
+def test_historical_creator_risk_provider_scores_missing_data_and_graph_wiring(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    provider = HistoricalCreatorRiskProvider()
+    assessment = provider.assess(
+        ["low-risk", "high-risk", "partial", "missing"],
+        context={
+            "is_synthetic": True,
+            "creators": [
+                {
+                    "creator_id": "low-risk",
+                    "engagement_volatility": 0.08,
+                    "trust_score": 0.94,
+                    "audience_authenticity_score": 0.92,
+                    "brand_safety_score": 0.96,
+                    "historical_engagement_rates": [0.05, 0.052, 0.049],
+                },
+                {
+                    "creator_id": "high-risk",
+                    "engagement_volatility": 0.75,
+                    "trust_score": 0.30,
+                    "audience_authenticity_score": 0.35,
+                    "brand_safety_score": 0.40,
+                    "suspicious_spike_flag": True,
+                },
+                {
+                    "creator_id": "partial",
+                    "engagement_volatility": 0.40,
+                },
+            ],
+        },
+    )
+    assert assessment is not None
+    assert assessment.is_synthetic is True
+    assert assessment.is_preliminary is True
+    by_id = {item.creator_id: item for item in assessment.creator_risks}
+
+    assert by_id["low-risk"].risk_level == "LOW"
+    assert by_id["low-risk"].risk_score is not None and by_id["low-risk"].risk_score < 0.34
+    assert by_id["high-risk"].risk_level == "HIGH"
+    assert by_id["high-risk"].risk_score is not None and by_id["high-risk"].risk_score >= 0.67
+    assert "suspicious_spike_penalty" in (by_id["high-risk"].explanation or "")
+    assert by_id["high-risk"].supporting_metrics["engagement_volatility"] == pytest.approx(0.75)
+    assert by_id["high-risk"].supporting_metrics["trust_deficit"] == pytest.approx(0.70)
+    assert by_id["high-risk"].supporting_metrics["suspicious_spike_penalty"] > 0
+
+    # Partial signals re-normalize cleanly without inventing missing metrics.
+    assert by_id["partial"].risk_score == pytest.approx(0.40, abs=1e-6)
+    assert by_id["partial"].risk_level == "MEDIUM"
+    assert "1/5 signals" in (by_id["partial"].explanation or "")
+
+    # Completely missing data must NOT fabricate a score or level.
+    assert by_id["missing"].risk_score is None
+    assert by_id["missing"].risk_level is None
+    assert by_id["missing"].supporting_metrics == {}
+    assert "Insufficient creator metrics" in (by_id["missing"].explanation or "")
+    assert len(assessment.warnings) == 1
+
+    # Verify default compiled graph wires HistoricalCreatorRiskProvider into the ledger.
+    state = _state_with_plan()
+    monkeypatch.setattr(
+        workflow_module,
+        "predict_campaign_performance",
+        lambda *args, **kwargs: state.campaign_prediction.model_dump(mode="json"),  # type: ignore[union-attr]
+    )
+    monkeypatch.setattr(
+        workflow_module,
+        "allocate_campaign",
+        lambda *args, **kwargs: state.allocation_plan,
+    )
+    req = state.request.model_copy(
+        update={
+            "prediction_request": state.request.prediction_request.model_copy(
+                update={
+                    "creators": [
+                        state.request.prediction_request.creators[0].model_copy(
+                            update={
+                                "engagement_volatility": 0.12,
+                                "trust_score": 0.90,
+                                "audience_authenticity_score": 0.92,
+                                "brand_safety_score": 0.95,
+                            }
+                        )
+                    ]
+                }
+            )
+        }
+    )
+    graph = build_campaign_analysis_graph()
+    result = graph.invoke(workflow_module.CampaignAnalysisState(request=req).model_dump(mode="python"))
+    validated = workflow_module.CampaignAnalysisState.model_validate(result)
+    assert validated.status == "completed"
+    assert validated.recommendation is not None
+    ledger = validated.recommendation.evidence_ledger
+    assert ledger is not None
+    entry = ledger.get("risk:creator:creator-1")
+    assert entry is not None
+    assert entry.source == "m3_creator_risk"
+    assert "score " in entry.text
+    assert CREATOR_RISK_DISTINCTION_CAVEAT in validated.recommendation.caveats

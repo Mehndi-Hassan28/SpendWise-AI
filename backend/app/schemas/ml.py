@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -16,6 +16,11 @@ class CreatorPredictionRequest(BaseModel):
     """
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    creator_id: str | None = Field(default=None, max_length=128)
+    campaign_id: str | None = Field(default=None, max_length=128)
+    as_of_date: date | None = Field(default=None)
+    snapshot_captured_at: datetime | None = Field(default=None)
 
     followers: float | None = Field(default=None, ge=0)
     follower_growth_rate_30d: float | None = Field(default=None)
@@ -57,8 +62,13 @@ class CreatorPredictionResponse(BaseModel):
     target: str
     predicted_value: float
     model_version: str
+    algorithm: str | None = None
     is_preliminary: bool
     is_synthetic: bool
+    prediction_interval_low: float | None = None
+    prediction_interval_high: float | None = None
+    residual_std_error: float | None = None
+    uncertainty_method: str | None = None
 
 
 class CampaignInput(BaseModel):
@@ -104,6 +114,8 @@ class CampaignCreatorPredictionItem(BaseModel):
     creator_id: str | None
     raw_predicted_engagement_rate: float
     predicted_engagement_rate: float
+    prediction_interval_low: float | None = None
+    prediction_interval_high: float | None = None
     was_clipped: bool
     avg_views: float | None
     deliverables_count: float | None
@@ -147,7 +159,14 @@ class CampaignPredictionResponse(BaseModel):
     impressions_creator_count: int
     expected_impressions: float | None
     expected_engagements: float | None
+    expected_engagements_low: float | None = None
+    expected_engagements_high: float | None = None
     expected_engagement_rate: float | None
+    expected_engagement_rate_low: float | None = None
+    expected_engagement_rate_high: float | None = None
+    residual_std_error: float | None = None
+    uncertainty_method: str | None = None
+    uncertainty_note: str | None = None
     expected_cpm_usd: float | None
     expected_cost_per_engagement_usd: float | None
     campaign_context: CampaignContextResponse

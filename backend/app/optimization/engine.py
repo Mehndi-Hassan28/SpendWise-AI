@@ -138,6 +138,9 @@ def _solve_cp(
         model.add(sum(same_roster_literals) <= len(eligible) - 1)
 
     model.maximize(sum(objective_coefficients[i] * selected[i] for i in range(len(eligible))))
+    # NOTE: Objective depends solely on binary creator selection (selected[i]), not
+    # continuous spend allocation (allocations[i]). Without a spend-to-return curve,
+    # CP-SAT satisfies fee bounds and leaves surplus budget unallocated.
     solver = cp_model.CpSolver()
     solver.parameters.num_search_workers = 1
     solver.parameters.random_seed = 0

@@ -5,10 +5,12 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Depends, Request, status
+from sqlalchemy.orm import Session
 
 from app.api.v1.auth_deps import compute_rate_limit, get_current_principal
 from app.api.v1.ml import _load_model_bundle_safely
 from app.core.errors import AppError, ServiceUnavailableError
+from app.ml.creator_history import enrich_optimization_problem, get_optional_db
 from app.optimization.allocation_service import allocate_campaign
 from app.optimization.comparison_service import compare_alternative_scenarios
 from app.optimization.scenario_service import generate_alternative_scenarios
@@ -39,13 +41,20 @@ def _warnings_as_details(plan) -> list[dict]:
     response_model=BudgetOptimizationApiResponse,
     dependencies=[Depends(compute_rate_limit("opt_allocate"))],
     summary="Optimize creator selection and campaign budget allocation",
+    description=(
+        "Runs the M4.3 risk-gated OR-Tools CP-SAT allocation service. "
+        "Note: the objective maximizes binary creator selection based on predicted "
+        "outcomes, not continuous spend utilization; surplus budget may remain unallocated "
+        "when selected creators' minimum fees are below total_budget_usd."
+    ),
 )
 def optimize_allocation(
     payload: BudgetOptimizationRequest,
     request: Request,
+    db: Session | None = Depends(get_optional_db),
 ) -> BudgetOptimizationApiResponse:
     """Run the M4.3 risk-gated allocation service for one campaign problem."""
-    problem = payload.problem
+    problem = enrich_optimization_problem(db, payload.problem)
     bundle = None
     if problem.optimization_objective in _MODEL_REQUIRED_OBJECTIVES:
         bundle = _load_model_bundle_safely(request)
@@ -91,6 +100,7 @@ def optimize_allocation(
 def generate_scenarios(
     payload: BudgetOptimizationRequest,
     request: Request,
+    db: Session | None = Depends(get_optional_db),
 ) -> AlternativeScenarioApiResponse:
     """Generate M4.4 alternatives while loading the shared prediction model once."""
     try:
@@ -99,7 +109,9 @@ def generate_scenarios(
         raise
     try:
         result = generate_alternative_scenarios(
-            payload.problem, bundle=bundle, attach_ml_predictions=False
+            enrich_optimization_problem(db, payload.problem),
+            bundle=bundle,
+            attach_ml_predictions=False,
         )
     except Exception as exc:
         logger.exception("Scenario service failed safely type=%s", type(exc).__name__)

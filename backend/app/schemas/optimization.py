@@ -6,7 +6,7 @@ metadata, and validation/eligibility reports. Does NOT implement a solver.
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -261,6 +261,12 @@ class CandidateCreatorInput(BaseModel):
     audience_authenticity_score: float | None = Field(default=None, ge=0, le=1)
     brand_safety_score: float | None = Field(default=None, ge=0, le=1)
     trust_score: float | None = Field(default=None, ge=0, le=1)
+    historical_campaign_count: int | None = Field(default=None, ge=0)
+    historical_avg_engagement_rate: float | None = Field(default=None, ge=0, le=1)
+    historical_avg_ctr: float | None = Field(default=None, ge=0, le=1)
+    historical_avg_conversion_rate: float | None = Field(default=None, ge=0, le=1)
+    historical_avg_roas: float | None = Field(default=None, ge=0)
+    snapshot_captured_at: datetime | None = Field(default=None)
 
     is_synthetic: bool = Field(default=True)
 

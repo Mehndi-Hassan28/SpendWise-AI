@@ -35,6 +35,10 @@ import { ErrorState } from "@/components/ui/error-state";
 import { LoadingState } from "@/components/ui/loading-state";
 import { StatCard } from "@/components/ui/stat-card";
 import { ProvenanceTag } from "@/components/workbench/provenance-tag";
+import {
+  hasPlatformProfile,
+  resolveWorkflowCreatorSelection,
+} from "@/lib/workflow-creator-selection";
 
 function formatFactorLabel(key: string): string {
   const labels: Record<string, string> = {
@@ -71,6 +75,7 @@ export function CampaignAuditorView() {
     activeCampaignId,
     creatorBundles,
     selectedCreatorIds,
+    ensureCreatorBundles,
     loadingData,
     dataError,
     refreshSharedData,
@@ -80,8 +85,11 @@ export function CampaignAuditorView() {
   const [results, setResults] = useState<CampaignResult[]>([]);
   const [loadingObserved, setLoadingObserved] = useState(false);
   const [observedError, setObservedError] = useState<string | null>(null);
+  const observedRequestRef = useRef(0);
 
   const [evalSummary, setEvalSummary] = useState<ModelEvaluationSummary | null>(null);
+  const [evalLoading, setEvalLoading] = useState(true);
+  const [evalError, setEvalError] = useState<string | null>(null);
   const [showModelStats, setShowModelStats] = useState(false);
 
   const [running, setRunning] = useState(false);
@@ -98,9 +106,12 @@ export function CampaignAuditorView() {
   }, [scrollSeq]);
 
   const loadObserved = useCallback(async (campaignId: string) => {
+    const requestId = ++observedRequestRef.current;
     if (!campaignId) {
       setParticipations([]);
       setResults([]);
+      setObservedError(null);
+      setLoadingObserved(false);
       return;
     }
     setLoadingObserved(true);
@@ -112,22 +123,44 @@ export function CampaignAuditorView() {
         listCampaignParticipations(campaignId, { limit: 100 }),
         listCampaignResults(campaignId, { limit: 100, sort_by: "measured_at", sort_order: "asc" }),
       ]);
+      if (requestId !== observedRequestRef.current) return;
       setParticipations(partRes.items);
       setResults(resRes.items);
     } catch (err) {
-      setObservedError(getErrorMessage(err));
+      if (requestId === observedRequestRef.current) {
+        setObservedError(getErrorMessage(err));
+      }
     } finally {
-      setLoadingObserved(false);
+      if (requestId === observedRequestRef.current) {
+        setLoadingObserved(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     void loadObserved(activeCampaignId);
+    return () => {
+      observedRequestRef.current += 1;
+    };
   }, [activeCampaignId, loadObserved]);
 
-  useEffect(() => {
-    void getEvaluationSummary().then(setEvalSummary).catch(() => setEvalSummary(null));
+  const loadEvaluation = useCallback(async () => {
+    setEvalLoading(true);
+    setEvalError(null);
+    try {
+      const summary = await getEvaluationSummary();
+      setEvalSummary(summary);
+    } catch (err) {
+      setEvalSummary(null);
+      setEvalError(getErrorMessage(err));
+    } finally {
+      setEvalLoading(false);
+    }
   }, []);
+
+  useEffect(() => {
+    void loadEvaluation();
+  }, [loadEvaluation]);
 
   const creatorNameMap = useMemo(() => {
     const map = new Map<string, string>();
@@ -179,7 +212,30 @@ export function CampaignAuditorView() {
           ? selectedCreatorIds
           : creatorBundles.slice(0, 5).map((b) => b.creator.id);
 
-    const chosenBundles = creatorBundles.filter((b) => candidateIds.includes(b.creator.id));
+    let availableBundles = creatorBundles;
+    if (candidateIds.length > 0) {
+      try {
+        availableBundles = await ensureCreatorBundles(candidateIds);
+      } catch (err) {
+        setRunError(getErrorMessage(err));
+        setScrollSeq((n) => n + 1);
+        return;
+      }
+    }
+    const selection = resolveWorkflowCreatorSelection(
+      availableBundles,
+      candidateIds,
+      0,
+      hasPlatformProfile,
+    );
+    if (selection.missingIds.length > 0) {
+      setRunError(
+        `${selection.missingIds.length} campaign creator(s) could not be loaded. Refresh the workspace and try again.`,
+      );
+      setScrollSeq((n) => n + 1);
+      return;
+    }
+    const chosenBundles = selection.bundles;
     if (chosenBundles.length === 0) {
       setRunError("No matching creator profiles loaded to run forecast and risk audit.");
       setScrollSeq((n) => n + 1);
@@ -409,12 +465,26 @@ export function CampaignAuditorView() {
                           <tr>
                             <td><strong>Engagements</strong></td>
                             <td>{formatCompact(observedTotals.engagements)}</td>
-                            <td>{formatCompact(prediction.expected_engagements)}</td>
+                            <td>
+                              {formatCompact(prediction.expected_engagements)}
+                              {prediction.expected_engagements_low != null && prediction.expected_engagements_high != null && (
+                                <div className="table-muted">
+                                  {formatCompact(prediction.expected_engagements_low)}–{formatCompact(prediction.expected_engagements_high)}
+                                </div>
+                              )}
+                            </td>
                           </tr>
                           <tr>
                             <td><strong>Engagement rate</strong></td>
                             <td>{observedTotals.er !== null ? formatPercent(observedTotals.er) : "—"}</td>
-                            <td>{formatPercent(prediction.expected_engagement_rate)}</td>
+                            <td>
+                              {formatPercent(prediction.expected_engagement_rate)}
+                              {prediction.expected_engagement_rate_low != null && prediction.expected_engagement_rate_high != null && (
+                                <div className="table-muted">
+                                  {formatPercent(prediction.expected_engagement_rate_low)}–{formatPercent(prediction.expected_engagement_rate_high)}
+                                </div>
+                              )}
+                            </td>
                           </tr>
                         </tbody>
                       </table>
@@ -469,13 +539,13 @@ export function CampaignAuditorView() {
                     </div>
                   </ChartCard>
 
-                  <ChartCard title="Creator forecasts (predicted)" description="Preliminary estimates per creator">
+                  <ChartCard title="Creator forecasts (predicted)" description={prediction.uncertainty_note ?? "Preliminary estimates per creator"}>
                     <div className="data-table-scroll">
                       <table className="data-table">
                         <thead>
                           <tr>
                             <th>Creator</th>
-                            <th>Pred ER</th>
+                            <th>Pred ER (interval)</th>
                             <th>Exp. impr.</th>
                             <th>Exp. eng.</th>
                             <th>Fee</th>
@@ -485,7 +555,14 @@ export function CampaignAuditorView() {
                           {prediction.creator_predictions.map((cp, idx) => (
                             <tr key={`${cp.creator_id ?? idx}`}>
                               <td><strong>{cp.creator_id ?? `Creator ${idx + 1}`}</strong></td>
-                              <td>{formatPercent(cp.predicted_engagement_rate)}</td>
+                              <td>
+                                {formatPercent(cp.predicted_engagement_rate)}
+                                {cp.prediction_interval_low != null && cp.prediction_interval_high != null && (
+                                  <div className="table-muted">
+                                    {formatPercent(cp.prediction_interval_low)}–{formatPercent(cp.prediction_interval_high)}
+                                  </div>
+                                )}
+                              </td>
                               <td>{formatCompact(cp.expected_impressions)}</td>
                               <td>{formatCompact(cp.expected_engagements)}</td>
                               <td>{formatUsd(cp.fee_usd)}</td>
@@ -505,8 +582,7 @@ export function CampaignAuditorView() {
             )}
           </div>
 
-          {evalSummary && (
-            <section className="panel">
+          <section className="panel">
               <button
                 type="button"
                 className="sw-disclosure-btn"
@@ -517,13 +593,21 @@ export function CampaignAuditorView() {
                 Model evaluation details
               </button>
               {showModelStats && (
-                <div className="sw-mt-4">
+                <div className="section-stack sw-mt-4">
+                  {evalLoading ? (
+                    <LoadingState label="Loading model evaluation" rows={3} />
+                  ) : evalError ? (
+                    <ErrorState title="Could not load model evaluation" message={evalError} onRetry={() => void loadEvaluation()} />
+                  ) : !evalSummary ? (
+                    <EmptyState title="Model evaluation unavailable" description="The API returned no evaluation summary." />
+                  ) : (
+                    <>
                   <div className="stats-grid" style={{ marginBottom: 0 }}>
                     <StatCard
                       title="Holdout MAE"
                       value={evalSummary.creator_model.holdout?.test_metrics?.mae != null ? `${(evalSummary.creator_model.holdout.test_metrics.mae * 100).toFixed(2)} pts` : "—"}
                       change={evalSummary.creator_model.holdout?.comparison_vs_baseline?.beats_baseline_mae ? "beats baseline" : "baseline ref"}
-                      note="test error"
+                      note="temporal holdout"
                       icon={Sparkles}
                       tone="mint"
                     />
@@ -531,7 +615,7 @@ export function CampaignAuditorView() {
                       title="Holdout RMSE"
                       value={evalSummary.creator_model.holdout?.test_metrics?.rmse != null ? `${(evalSummary.creator_model.holdout.test_metrics.rmse * 100).toFixed(2)} pts` : "—"}
                       change={evalSummary.creator_model.holdout?.test_metrics?.n_samples != null ? `n=${evalSummary.creator_model.holdout.test_metrics.n_samples}` : "holdout"}
-                      note="test split"
+                      note={evalSummary.creator_model.algorithm ?? "selected model"}
                       icon={ShieldCheck}
                       tone="blue"
                     />
@@ -539,23 +623,85 @@ export function CampaignAuditorView() {
                       title="Holdout R²"
                       value={evalSummary.creator_model.holdout?.test_metrics?.r2 != null ? evalSummary.creator_model.holdout.test_metrics.r2.toFixed(3) : "—"}
                       change={evalSummary.data_mode}
-                      note="variance explained"
+                      note={evalSummary.is_synthetic ? "synthetic cohort only" : "real-data evaluation"}
                       icon={Sparkles}
                       tone="purple"
                     />
                     <StatCard
                       title="Status"
-                      value={evalSummary.is_production_ready ? "Ready" : "Preliminary"}
+                      value={evalSummary.is_production_ready ? "Ready" : "Demo / Prelim."}
                       change={evalSummary.is_synthetic ? "Synthetic data" : "Evaluated"}
-                      note={evalSummary.evaluation_version}
+                      note={evalSummary.creator_model.dataset_version ?? evalSummary.evaluation_version}
                       icon={Info}
                       tone="indigo"
                     />
                   </div>
+
+                  {evalSummary.creator_model.model_comparison?.candidates && (
+                    <div className="data-table-scroll">
+                      <table className="data-table">
+                        <thead>
+                          <tr>
+                            <th>Candidate Model</th>
+                          <th>
+                            {evalSummary.creator_model.campaign_group_cv?.n_splits != null
+                              ? `${evalSummary.creator_model.campaign_group_cv.n_splits}-fold Group CV RMSE`
+                              : "Group CV RMSE"}
+                          </th>
+                            <th>CV R²</th>
+                            <th>Holdout RMSE</th>
+                            <th>Holdout R²</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {Object.entries(evalSummary.creator_model.model_comparison.candidates).map(([key, cand]) => {
+                            const isWinner = evalSummary.creator_model.model_comparison?.winner === key;
+                            return (
+                              <tr key={key} className={isWinner ? "sw-row-highlight" : undefined}>
+                                <td>
+                                  <strong>{cand.algorithm}</strong>
+                                  {isWinner && <span className="table-muted"> · selected</span>}
+                                </td>
+                                <td>{cand.campaign_group_cv?.rmse != null ? `${(cand.campaign_group_cv.rmse * 100).toFixed(3)} pts` : "—"}</td>
+                                <td>{cand.campaign_group_cv?.r2 != null ? cand.campaign_group_cv.r2.toFixed(3) : "—"}</td>
+                                <td>{cand.holdout_test?.rmse != null ? `${(cand.holdout_test.rmse * 100).toFixed(3)} pts` : "—"}</td>
+                                <td>{cand.holdout_test?.r2 != null ? cand.holdout_test.r2.toFixed(3) : "—"}</td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+
+                  {evalSummary.creator_model.split_strategy && (
+                    <p className="table-muted" style={{ margin: 0 }}>
+                      Validation split: <strong>{evalSummary.creator_model.split_strategy.strategy}</strong> ·{" "}
+                      {evalSummary.creator_model.split_strategy.train_campaign_count ?? "—"} train /{" "}
+                      {evalSummary.creator_model.split_strategy.test_campaign_count ?? "—"} test campaigns ·{" "}
+                      campaign overlap: <strong>{evalSummary.creator_model.split_strategy.campaign_overlap_count ?? "—"}</strong> ·{" "}
+                      creator overlap: <strong>{evalSummary.creator_model.split_strategy.creator_overlap_count ?? "—"}</strong>
+                      {evalSummary.creator_model.uncertainty?.residual_std_error != null && (
+                        <> · RSE: <strong>±{(evalSummary.creator_model.uncertainty.residual_std_error * 1.96 * 100).toFixed(2)} pts</strong></>
+                      )}
+                      {evalSummary.creator_model.residual_diagnostics?.temporal_holdout?.within_interval_pct != null && (
+                        <> ({evalSummary.creator_model.residual_diagnostics.temporal_holdout.within_interval_pct.toFixed(1)}% holdout coverage)</>
+                      )}
+                    </p>
+                  )}
+
+                  {evalSummary.limitations.length > 0 && (
+                    <ul className="list-clean">
+                      {evalSummary.limitations.map((lim, i) => (
+                        <li key={i}>{lim}</li>
+                      ))}
+                    </ul>
+                  )}
+                    </>
+                  )}
                 </div>
               )}
-            </section>
-          )}
+          </section>
         </>
       )}
     </div>

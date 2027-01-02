@@ -11,7 +11,12 @@ from fastapi.responses import JSONResponse
 
 from app.core.config import Settings
 from app.db.session import check_database_connection
-from app.ml.creator_model import DEFAULT_MODEL_PATH, load_creator_model
+from app.ml.creator_model import (
+    DEFAULT_MODEL_PATH,
+    ModelArtifactCompatibilityError,
+    load_creator_model,
+    model_artifact_cache_key,
+)
 from app.schemas.health import MLModelStatus, ReadinessChecks, ReadinessResponse
 
 logger = logging.getLogger(__name__)
@@ -31,7 +36,11 @@ def check_ml_artifact_readiness(request: Request) -> tuple[bool, MLModelStatus]:
         logger.warning("Readiness check: ML model artifact inaccessible type=%s", type(exc).__name__)
         return False, "unavailable"
 
-    cache_key = (str(model_path.resolve()), stat.st_mtime_ns)
+    try:
+        cache_key = model_artifact_cache_key(model_path)
+    except OSError as exc:
+        logger.warning("Readiness check: ML model metadata inaccessible type=%s", type(exc).__name__)
+        return False, "unavailable"
     cached = getattr(request.app.state, "_ml_bundle_cache", None)
     if cached is not None and cached[0] == cache_key:
         return True, "ok"
@@ -40,6 +49,9 @@ def check_ml_artifact_readiness(request: Request) -> tuple[bool, MLModelStatus]:
         bundle = load_creator_model(model_path)
     except FileNotFoundError:
         return False, "missing"
+    except ModelArtifactCompatibilityError as exc:
+        logger.warning("Readiness check: ML model artifact incompatible type=%s", type(exc).__name__)
+        return False, "incompatible"
     except Exception as exc:
         logger.warning("Readiness check: ML model artifact invalid type=%s", type(exc).__name__)
         return False, "invalid"

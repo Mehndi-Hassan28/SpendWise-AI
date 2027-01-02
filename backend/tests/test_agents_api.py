@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
@@ -16,6 +17,7 @@ from app.core.rate_limit import rate_limiter
 from app.db.base import Base
 from app.db.dependencies import get_db
 from app.main import create_app
+from app.ml.creator_model import DEFAULT_MODEL_PATH, load_creator_model
 
 
 def _sample_request(*, max_risk_score: float = 0.75, budget: float = 10000.0):
@@ -30,6 +32,7 @@ def _sample_request(*, max_risk_score: float = 0.75, budget: float = 10000.0):
         "deliverables_count": 1,
         "followers": 45000,
         "avg_views": 12000,
+        "snapshot_captured_at": "2026-06-30T12:00:00Z",
         "avg_likes": 1800,
         "avg_comments": 95,
         "avg_shares": 45,
@@ -48,6 +51,7 @@ def _sample_request(*, max_risk_score: float = 0.75, budget: float = 10000.0):
                 "budget_usd": budget,
                 "risk_ceiling": max_risk_score,
                 "duration_days": 30,
+                "start_date": "2026-07-01",
                 "objective": "conversions",
                 "target_category": "beauty",
                 "target_region": "US",
@@ -67,6 +71,9 @@ def _sample_request(*, max_risk_score: float = 0.75, budget: float = 10000.0):
                 "min_creators": 1,
                 "max_risk_score": max_risk_score,
                 "require_active": True,
+                "start_date": "2026-07-01",
+                "end_date": "2026-07-30",
+                "campaign_duration_days": 30,
             },
             "candidates": [{**creator, "is_active": True, "is_synthetic": True}],
             "is_synthetic": True,
@@ -87,6 +94,9 @@ def _reset_limits():
 def test_agent_analyze_success_validation_and_infeasible(client: TestClient) -> None:
     # Validation error -> 422.
     assert client.post("/api/v1/agents/analyze", json={"bad": "payload"}).status_code == 422
+    unexpected_creator_field = _sample_request()
+    unexpected_creator_field["prediction_request"]["creators"][0]["suspicious_spike_flag"] = True
+    assert client.post("/api/v1/agents/analyze", json=unexpected_creator_field).status_code == 422
 
     # Valid run -> completed with grounded recommendation.
     resp = client.post("/api/v1/agents/analyze", json=_sample_request())
@@ -96,12 +106,43 @@ def test_agent_analyze_success_validation_and_infeasible(client: TestClient) -> 
     assert body["recommendation"] is not None
     assert body["recommendation"]["is_synthetic"] is True
     assert body["errors"] == []
+    assert body["campaign_prediction"]["creator_model_version"] == load_creator_model(
+        DEFAULT_MODEL_PATH
+    )["model_version"]
+    assert body["allocation_plan"]["allocation_breakdown"]
+    assert all(
+        item["predicted_engagement_rate"] is not None
+        for item in body["allocation_plan"]["allocation_breakdown"]
+    )
 
     # Impossible budget (< creator fee) -> workflow fails safely with status="failed".
     infeasible = client.post("/api/v1/agents/analyze", json=_sample_request(budget=100.0))
     assert infeasible.status_code == 200
     assert infeasible.json()["status"] == "failed"
     assert len(infeasible.json()["errors"]) >= 1
+
+
+def test_agent_route_uses_canonical_m8_bundle_directly() -> None:
+    from app.api.v1.agents import analyze_campaign
+    from app.agents.workflow import CampaignAnalysisRequest
+
+    payload = CampaignAnalysisRequest.model_validate(_sample_request())
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace()),
+        state=SimpleNamespace(request_id="m9-direct-integration"),
+    )
+    result = analyze_campaign(payload, request=request, db=None)
+
+    assert result.status == "completed"
+    assert result.campaign_prediction is not None
+    assert result.campaign_prediction.creator_model_version == load_creator_model(
+        DEFAULT_MODEL_PATH
+    )["model_version"]
+    assert result.allocation_plan is not None
+    assert all(
+        item.predicted_engagement_rate is not None
+        for item in result.allocation_plan.allocation_breakdown
+    )
 
 
 def test_agent_analyze_auth_and_rate_limit(tmp_path: Path) -> None:

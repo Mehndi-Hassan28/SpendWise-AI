@@ -35,7 +35,7 @@ class HealthResponse(BaseModel):
 
 
 DatabaseStatus = Literal["ok", "unavailable", "not_configured"]
-MLModelStatus = Literal["ok", "missing", "invalid", "unavailable"]
+MLModelStatus = Literal["ok", "missing", "invalid", "incompatible", "unavailable"]
 
 
 class ReadinessChecks(BaseModel):

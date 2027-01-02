@@ -334,6 +334,10 @@ export interface CampaignResultCreate {
 // ---------------------------------------------------------------------------
 
 export interface CreatorPredictionRequest {
+  creator_id?: string | null;
+  campaign_id?: string | null;
+  as_of_date?: string | null;
+  snapshot_captured_at?: string | null;
   followers?: number | null;
   follower_growth_rate_30d?: number | null;
   avg_views?: number | null;
@@ -349,6 +353,11 @@ export interface CreatorPredictionRequest {
   audience_relevance_score?: number | null;
   estimated_fee_usd?: number | null;
   deliverables_count?: number | null;
+  historical_campaign_count?: number | null;
+  historical_avg_engagement_rate?: number | null;
+  historical_avg_ctr?: number | null;
+  historical_avg_conversion_rate?: number | null;
+  historical_avg_roas?: number | null;
   platform?: string | null;
   tier?: string | null;
   primary_category?: string | null;
@@ -364,8 +373,13 @@ export interface CreatorPredictionResponse {
   target: string;
   predicted_value: number;
   model_version: string;
+  algorithm?: string | null;
   is_preliminary: boolean;
   is_synthetic: boolean;
+  prediction_interval_low?: number | null;
+  prediction_interval_high?: number | null;
+  residual_std_error?: number | null;
+  uncertainty_method?: string | null;
 }
 
 export interface CampaignCreatorInput extends CreatorPredictionRequest {
@@ -397,6 +411,8 @@ export interface CampaignCreatorPredictionItem {
   creator_id: string | null;
   raw_predicted_engagement_rate: number;
   predicted_engagement_rate: number;
+  prediction_interval_low?: number | null;
+  prediction_interval_high?: number | null;
   was_clipped: boolean;
   avg_views: number | null;
   deliverables_count: number | null;
@@ -418,7 +434,14 @@ export interface CampaignPredictionResponse {
   impressions_creator_count: number;
   expected_impressions: number | null;
   expected_engagements: number | null;
+  expected_engagements_low?: number | null;
+  expected_engagements_high?: number | null;
   expected_engagement_rate: number | null;
+  expected_engagement_rate_low?: number | null;
+  expected_engagement_rate_high?: number | null;
+  residual_std_error?: number | null;
+  uncertainty_method?: string | null;
+  uncertainty_note?: string | null;
   expected_cpm_usd: number | null;
   expected_cost_per_engagement_usd: number | null;
   campaign_context: Record<string, string | number | null>;
@@ -460,6 +483,19 @@ export interface CampaignRiskResponse {
   warnings: string[];
 }
 
+export interface RegressionMetricSet {
+  mae?: number | null;
+  rmse?: number | null;
+  r2?: number | null;
+  n_samples?: number | null;
+}
+
+export interface ModelComparisonCandidate {
+  algorithm: string;
+  holdout_test?: RegressionMetricSet | null;
+  campaign_group_cv?: RegressionMetricSet | null;
+}
+
 export interface ModelEvaluationSummary {
   evaluation_version: string;
   data_mode: "synthetic" | "real";
@@ -475,11 +511,58 @@ export interface ModelEvaluationSummary {
     baseline_algorithm?: string;
     target_name?: string;
     evaluation_data_type?: string;
+    dataset_version?: string | null;
+    sample_sizes?: Record<string, number | null>;
     holdout?: {
-      test_metrics?: { mae?: number; rmse?: number; r2?: number; n_samples?: number };
-      baseline_test_metrics?: { mae?: number; rmse?: number; r2?: number; n_samples?: number };
-      comparison_vs_baseline?: { beats_baseline_mae?: boolean; beats_baseline_rmse?: boolean; mae_improvement_pct?: number };
+      test_metrics?: RegressionMetricSet;
+      baseline_test_metrics?: RegressionMetricSet;
+      comparison_vs_baseline?: {
+        beats_baseline_mae?: boolean;
+        beats_baseline_rmse?: boolean;
+        mae_improvement_pct?: number;
+      };
     };
+    campaign_group_cv?: {
+      n_splits?: number | null;
+      campaign_overlap_count?: number | null;
+      baseline?: RegressionMetricSet | null;
+      model?: RegressionMetricSet | null;
+      ridge?: RegressionMetricSet | null;
+      xgboost?: RegressionMetricSet | null;
+    } | null;
+    model_comparison?: {
+      winner?: string;
+      selection_criterion?: string;
+      xgboost_available?: boolean;
+      xgboost_version?: string | null;
+      reliable_cv?: boolean;
+      sample_size_warning?: string | null;
+      candidates?: Record<string, ModelComparisonCandidate>;
+    } | null;
+    uncertainty?: {
+      method?: string;
+      residual_std_error?: number | null;
+      z_score?: number | null;
+      n_residuals?: number | null;
+      note?: string;
+    } | null;
+    split_strategy?: {
+      strategy?: string;
+      train_campaign_count?: number;
+      test_campaign_count?: number;
+      campaign_overlap_count?: number;
+      creator_overlap_count?: number;
+      strictly_chronological?: boolean;
+      train_start_range?: [string, string] | null;
+      train_end_range?: [string, string] | null;
+      test_start_range?: [string, string] | null;
+      test_end_range?: [string, string] | null;
+      note?: string;
+    } | null;
+    residual_diagnostics?: {
+      oof_validation?: { within_interval_pct?: number | null; mean?: number | null; rmse?: number | null } | null;
+      temporal_holdout?: { within_interval_pct?: number | null; mean?: number | null; rmse?: number | null } | null;
+    } | null;
   };
   campaign_prediction: {
     campaign_count?: number;
@@ -546,6 +629,7 @@ export interface CandidateCreatorInput {
   min_fee_usd?: number | null;
   max_fee_usd?: number | null;
   deliverables_count?: number;
+  snapshot_captured_at?: string | null;
   followers?: number | null;
   follower_growth_rate_30d?: number | null;
   avg_views?: number | null;
@@ -558,6 +642,11 @@ export interface CandidateCreatorInput {
   audience_authenticity_score?: number | null;
   brand_safety_score?: number | null;
   trust_score?: number | null;
+  historical_campaign_count?: number | null;
+  historical_avg_engagement_rate?: number | null;
+  historical_avg_ctr?: number | null;
+  historical_avg_conversion_rate?: number | null;
+  historical_avg_roas?: number | null;
   is_synthetic?: boolean;
 }
 
@@ -634,8 +723,7 @@ export interface AlternativeScenarioSet {
 export interface ScenarioRank {
   rank: number;
   scenario_name: string;
-  status: string;
-  metric_value: number;
+  value: number;
 }
 
 export interface ObjectiveScenarioRanking {
@@ -764,6 +852,7 @@ export interface CreatorRiskItem {
   risk_score?: number | null;
   risk_level?: RiskLevel | null;
   explanation?: string | null;
+  supporting_metrics?: Record<string, number>;
   source?: string;
   is_preliminary?: boolean;
   is_synthetic?: boolean | null;
@@ -795,6 +884,7 @@ export interface RecommendationSummary {
   adapter_explanations: GroundedRecommendationExplanation[];
   adapter_warning: string | null;
   evidence_ledger?: EvidenceLedger | null;
+  creator_risk_assessment?: CreatorRiskAssessment | null;
 }
 
 export interface CampaignExplanationRequest {

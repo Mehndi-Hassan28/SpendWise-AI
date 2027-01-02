@@ -88,6 +88,11 @@ def test_objective_rankings_keep_objectives_separate_and_preserve_ties():
     rate = next(x for x in result.objective_rankings if x.objective == "maximize_engagement_rate")
     assert engagement.strongest_scenario_names == ["Engagements", "Same as Engagements"]
     assert engagement.ranked_scenarios[0].rank == engagement.ranked_scenarios[1].rank == 1
+    assert engagement.ranked_scenarios[0].model_dump() == {
+        "rank": 1,
+        "scenario_name": "Engagements",
+        "value": 100.0,
+    }
     assert impressions.strongest_scenario_names == ["Impressions"]
     assert rate.strongest_scenario_names == ["Engagements", "Same as Engagements"]
     assert all(row.scenario_name != "Too costly" for row in engagement.ranked_scenarios)

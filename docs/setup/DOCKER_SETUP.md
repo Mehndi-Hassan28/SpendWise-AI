@@ -7,10 +7,10 @@ The root Compose file starts PostgreSQL 16, applies Alembic migrations, then sta
 Requirements: Docker Engine and Docker Compose v2, plus the repository checkout.
 
 ```bash
-cp .env.example .env
+test -f .env || cp .env.example .env
 ```
 
-Replace `APP_SECRET_KEY`, `POSTGRES_PASSWORD`, and the matching password in `DATABASE_URL` with local values. Keep `.env` private. Then run:
+This creates `.env` only when one is absent, preserving existing local configuration. Replace `APP_SECRET_KEY`, `POSTGRES_PASSWORD`, and the matching password in `DATABASE_URL` with local values when needed. Keep `.env` private. Then run:
 
 ```bash
 docker compose config --quiet
@@ -18,7 +18,7 @@ docker compose up --build -d
 docker compose ps
 ```
 
-Open `http://localhost:3000` for the frontend. The API liveness and readiness endpoints are `http://localhost:8000/api/v1/health` and `http://localhost:8000/api/v1/ready`. The one-shot `migrate` service runs before the backend becomes healthy. Synthetic data is not automatically inserted into the database; use the seed command below when a populated catalog is needed.
+Open `http://localhost:3000` for the frontend. The API liveness and readiness endpoints are `http://localhost:8000/api/v1/health` and `http://localhost:8000/api/v1/ready`. The one-shot `migrate` service runs before the backend becomes healthy. Synthetic data is not automatically inserted into the database; use the seed command below when a populated catalog is needed. After the frontend loads, follow the [demo script](../demo/DEMO_SCRIPT.md) to verify browser-to-backend workflows.
 
 ## Seed reproducible synthetic data
 
@@ -47,7 +47,7 @@ npm ci
 npm run dev
 ```
 
-Set `NEXT_PUBLIC_API_BASE_URL` in `frontend/.env.local` when the backend uses a non-default address. The production frontend image and the Compose stack use the standalone Next.js output.
+Set `NEXT_PUBLIC_API_BASE_URL` in `frontend/.env.local` when the backend uses a non-default address. The production frontend image and the Compose stack use the standalone Next.js output. Run `npm run typecheck` and `npm run lint` for the focused frontend checks; see the [final verification checklist](../FINAL_VERIFICATION_CHECKLIST.md) for the current checkout's results and blockers.
 
 ## Backend checks
 

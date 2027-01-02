@@ -8,20 +8,57 @@ from the existing M3/M4 outputs.
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+import json
 import re
+import socket
 import threading
 import time
 from typing import Any, Literal, Protocol
+from urllib import error as urllib_error
+from urllib import request as urllib_request
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 _CONTROL_CHARS_RE = re.compile(
     r"[\x00-\x1f\x7f-\x9f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]"
 )
+_MARKDOWN_JSON_FENCE_RE = re.compile(
+    r"^\s*```(?:json)?\s*(.*?)\s*```\s*$",
+    re.DOTALL | re.IGNORECASE,
+)
 
 DEFAULT_ADAPTER_NAME = "deterministic_mock"
+OPENAI_COMPATIBLE_ADAPTER_NAME = "openai_compatible"
 DEFAULT_MAX_CONCURRENT_ADAPTER_EXECUTIONS = 4
 MAX_CONFIGURABLE_CONCURRENT_ADAPTER_EXECUTIONS = 32
+
+DEFAULT_PROVIDER_BASE_URLS: dict[str, str] = {
+    "gemini": "https://generativelanguage.googleapis.com/v1beta/openai",
+    "groq": "https://api.groq.com/openai/v1",
+    "openrouter": "https://openrouter.ai/api/v1",
+    "ollama": "http://localhost:11434/v1",
+    "openai": "https://api.openai.com/v1",
+}
+
+DEFAULT_PROVIDER_MODELS: dict[str, str] = {
+    "gemini": "gemini-2.0-flash",
+    "groq": "llama-3.1-8b-instant",
+    "openrouter": "meta-llama/llama-3.2-3b-instruct:free",
+    "ollama": "llama3.2",
+}
+
+OPENAI_COMPATIBLE_PROVIDER_ALIASES: tuple[str, ...] = (
+    OPENAI_COMPATIBLE_ADAPTER_NAME,
+    "compatible",
+    "ollama",
+    "groq",
+    "openrouter",
+    "gemini",
+    "openai",
+)
+
+_LOCAL_HOSTNAMES = frozenset({"localhost", "127.0.0.1", "::1", "host.docker.internal", "ollama"})
 
 ExplanationFactCategory = Literal[
     "creator_performance",
@@ -195,6 +232,220 @@ class MockCampaignExplanationAdapter:
         )
 
 
+def is_local_base_url(base_url: str) -> bool:
+    """Return True when ``base_url`` targets a loopback or local Docker LLM endpoint."""
+    cleaned = (base_url or "").strip()
+    if not cleaned:
+        return False
+    try:
+        hostname = (urlsplit(cleaned).hostname or "").strip().lower()
+    except ValueError:
+        return False
+    return hostname in _LOCAL_HOSTNAMES
+
+
+def _extract_secret(value: Any) -> str:
+    if hasattr(value, "get_secret_value"):
+        return str(value.get_secret_value() or "").strip()
+    return str(value or "").strip()
+
+
+def _normalize_chat_completions_url(base_url: str) -> str:
+    cleaned = (base_url or "").strip().rstrip("/")
+    if not cleaned:
+        raise AdapterConfigurationError("LLM base URL is not configured.")
+    try:
+        parsed = urlsplit(cleaned)
+    except ValueError as exc:
+        raise AdapterConfigurationError("LLM base URL is invalid.") from exc
+    if parsed.scheme.lower() not in {"http", "https"} or not parsed.hostname:
+        raise AdapterConfigurationError("LLM base URL must use http:// or https:// with a host.")
+    if cleaned.endswith("/chat/completions"):
+        return cleaned
+    return f"{cleaned}/chat/completions"
+
+
+def _strip_json_code_fence(text: str) -> str:
+    match = _MARKDOWN_JSON_FENCE_RE.match(text)
+    if match:
+        return match.group(1).strip()
+    return text.strip()
+
+
+class OpenAICompatibleExplanationAdapter:
+    """Stdlib HTTP adapter for free OpenAI-compatible endpoints and local Ollama.
+
+    Works with Gemini's OpenAI-compatible endpoint, Groq, OpenRouter free models,
+    and local Ollama (``http://localhost:11434/v1``) with zero paid SDK lock-in.
+    Returns strictly validated references to supplied ``fact_id`` values only.
+    """
+
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        model: str,
+        api_key: str = "",
+        timeout_seconds: float = 10.0,
+        temperature: float = 0.1,
+        provider_name: str = OPENAI_COMPATIBLE_ADAPTER_NAME,
+    ) -> None:
+        self._endpoint_url = _normalize_chat_completions_url(base_url)
+        self._base_url = base_url.strip().rstrip("/")
+        self._model = (model or "").strip()
+        if not self._model:
+            raise AdapterConfigurationError("LLM model name is not configured.")
+        self._api_key = (api_key or "").strip()
+        if not self._api_key and not is_local_base_url(self._base_url):
+            raise AdapterConfigurationError(
+                "LLM API key is required for non-local OpenAI-compatible endpoints."
+            )
+        try:
+            timeout = float(timeout_seconds)
+        except (TypeError, ValueError) as exc:
+            raise AdapterConfigurationError("LLM timeout_seconds must be a finite number.") from exc
+        if timeout <= 0 or timeout > 60.0:
+            raise AdapterConfigurationError("LLM timeout_seconds must be between 0 and 60.")
+        self._timeout_seconds = timeout
+        self._temperature = min(max(float(temperature), 0.0), 2.0)
+        self.name = (provider_name or OPENAI_COMPATIBLE_ADAPTER_NAME).strip().lower()
+
+    def __repr__(self) -> str:
+        has_key = bool(self._api_key)
+        return (
+            f"OpenAICompatibleExplanationAdapter("
+            f"name={self.name!r}, base_url={self._base_url!r}, "
+            f"model={self._model!r}, api_key_configured={has_key})"
+        )
+
+    @classmethod
+    def from_settings(
+        cls,
+        settings: Any,
+        *,
+        provider: str | None = None,
+    ) -> "OpenAICompatibleExplanationAdapter":
+        active_provider = (
+            (provider or str(getattr(settings, "llm_provider", OPENAI_COMPATIBLE_ADAPTER_NAME) or ""))
+            .strip()
+            .lower()
+            or OPENAI_COMPATIBLE_ADAPTER_NAME
+        )
+        raw_base_url = str(getattr(settings, "llm_base_url", "") or "").strip()
+        base_url = raw_base_url or DEFAULT_PROVIDER_BASE_URLS.get(active_provider, "")
+        raw_model = str(getattr(settings, "llm_model", "") or "").strip()
+        model = raw_model or DEFAULT_PROVIDER_MODELS.get(active_provider, "")
+        api_key = _extract_secret(getattr(settings, "llm_api_key", ""))
+        timeout_seconds = getattr(settings, "llm_timeout_seconds", 10.0)
+        temperature = getattr(settings, "llm_temperature", 0.1)
+        return cls(
+            base_url=base_url,
+            model=model,
+            api_key=api_key,
+            timeout_seconds=timeout_seconds,
+            temperature=temperature,
+            provider_name=active_provider,
+        )
+
+    def _build_request_body(self, request: CampaignExplanationInput) -> bytes:
+        facts_payload = [
+            {
+                "fact_id": fact.fact_id,
+                "category": fact.category,
+                "text": fact.text,
+            }
+            for fact in request.facts
+        ]
+        system_prompt = (
+            "You are a grounded evidence selector for SpendWise-AI. "
+            "Select the relevant fact_id values from the provided facts ONLY. "
+            "Never invent fact IDs, numbers, metrics, or claims. "
+            'Respond strictly with a JSON object of the form {"selected_fact_ids": ["id1", "id2"]}.'
+        )
+        user_prompt = json.dumps(
+            {
+                "provenance_label": request.provenance_label,
+                "facts": facts_payload,
+            },
+            ensure_ascii=False,
+        )
+        payload = {
+            "model": self._model,
+            "temperature": self._temperature,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+        return json.dumps(payload).encode("utf-8")
+
+    def generate(self, request: CampaignExplanationInput) -> CampaignExplanationOutput:
+        headers = {
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+        }
+        if self._api_key:
+            headers["Authorization"] = f"Bearer {self._api_key}"
+
+        http_request = urllib_request.Request(
+            self._endpoint_url,
+            data=self._build_request_body(request),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib_request.urlopen(http_request, timeout=self._timeout_seconds) as response:
+                raw_bytes = response.read()
+        except urllib_error.HTTPError as exc:
+            status_code = getattr(exc, "code", 0)
+            if status_code in {429, 500, 502, 503, 504} or status_code >= 500:
+                raise AdapterTransientError(
+                    f"LLM provider returned transient HTTP status {status_code}."
+                ) from None
+            raise AdapterPermanentError(
+                f"LLM provider rejected request with HTTP status {status_code}."
+            ) from None
+        except urllib_error.URLError as exc:
+            reason = getattr(exc, "reason", None)
+            if isinstance(reason, (TimeoutError, socket.timeout)):
+                raise TimeoutError("LLM provider request timed out.") from None
+            raise AdapterTransientError("LLM provider connection failed.") from None
+        except (TimeoutError, socket.timeout):
+            raise TimeoutError("LLM provider request timed out.") from None
+        except OSError:
+            raise AdapterTransientError("LLM provider network error.") from None
+
+        try:
+            envelope = json.loads(raw_bytes.decode("utf-8"))
+            if not isinstance(envelope, Mapping):
+                raise AdapterPermanentError("LLM response envelope must be a JSON object.")
+            choices = envelope.get("choices")
+            if not isinstance(choices, list) or not choices:
+                raise AdapterPermanentError("LLM response is missing choices.")
+            message = choices[0].get("message") if isinstance(choices[0], Mapping) else None
+            content = message.get("content") if isinstance(message, Mapping) else None
+            if not isinstance(content, str) or not content.strip():
+                raise AdapterPermanentError("LLM response message content is empty or invalid.")
+            parsed_content = json.loads(_strip_json_code_fence(content))
+            return CampaignExplanationOutput.model_validate(parsed_content)
+        except AdapterPermanentError:
+            raise
+        except (UnicodeDecodeError, json.JSONDecodeError, ValidationError, TypeError, ValueError) as exc:
+            raise AdapterPermanentError("LLM response payload was malformed.") from exc
+
+
+def _make_openai_compatible_factory(provider: str) -> AdapterFactory:
+    def _factory() -> CampaignExplanationAdapter:
+        from app.core.config import get_settings
+
+        return OpenAICompatibleExplanationAdapter.from_settings(
+            get_settings(),
+            provider=provider,
+        )
+
+    return _factory
+
+
 AdapterFactory = Callable[[], CampaignExplanationAdapter]
 
 
@@ -204,6 +455,8 @@ class ExplanationAdapterRegistry:
     def __init__(self) -> None:
         self._factories: dict[str, AdapterFactory] = {}
         self.register(DEFAULT_ADAPTER_NAME, MockCampaignExplanationAdapter)
+        for alias in OPENAI_COMPATIBLE_PROVIDER_ALIASES:
+            self.register(alias, _make_openai_compatible_factory(alias))
 
     def register(
         self,
@@ -225,29 +478,77 @@ class ExplanationAdapterRegistry:
         """Return registered adapter names in deterministic sorted order."""
         return tuple(sorted(self._factories))
 
+    def _resolve_openai_compatible_with_settings(
+        self,
+        provider: str,
+        settings: Any,
+        *,
+        allow_fallback: bool = True,
+    ) -> tuple[CampaignExplanationAdapter, str | None]:
+        raw_base_url = str(getattr(settings, "llm_base_url", "") or "").strip()
+        base_url = raw_base_url or DEFAULT_PROVIDER_BASE_URLS.get(provider, "")
+        api_key = _extract_secret(getattr(settings, "llm_api_key", ""))
+        if not api_key and not is_local_base_url(base_url):
+            message = "LLM provider API key is not configured; using deterministic_mock fallback."
+            if not allow_fallback:
+                raise AdapterConfigurationError(
+                    "LLM provider API key is not configured and fallback is disabled."
+                )
+            return MockCampaignExplanationAdapter(), message
+        try:
+            adapter = OpenAICompatibleExplanationAdapter.from_settings(
+                settings,
+                provider=provider,
+            )
+            return adapter, None
+        except Exception as exc:
+            if not allow_fallback:
+                raise AdapterConfigurationError(
+                    "Requested explanation adapter failed to initialize and fallback is disabled."
+                ) from exc
+            return (
+                MockCampaignExplanationAdapter(),
+                "Requested explanation adapter failed to initialize; using deterministic_mock.",
+            )
+
     def resolve(
         self,
         name: str | None = None,
         *,
         settings: Any | None = None,
+        allow_fallback: bool | None = None,
     ) -> tuple[CampaignExplanationAdapter, str | None]:
-        """Resolve a registered adapter, falling back safely to ``deterministic_mock``."""
+        """Resolve a registered adapter, falling back safely when ``allow_fallback`` is True."""
+        effective_fallback = (
+            bool(allow_fallback)
+            if allow_fallback is not None
+            else bool(getattr(settings, "llm_enable_fallback", True))
+            if settings is not None
+            else True
+        )
         if name is None or (isinstance(name, str) and not name.strip()):
             if settings is not None:
                 provider = str(getattr(settings, "llm_provider", "mock") or "mock").strip().lower()
-                api_key_obj = getattr(settings, "llm_api_key", None)
-                api_key = (
-                    api_key_obj.get_secret_value().strip()
-                    if hasattr(api_key_obj, "get_secret_value")
-                    else str(api_key_obj or "").strip()
-                )
                 if provider not in {"", "mock", DEFAULT_ADAPTER_NAME}:
+                    if provider in OPENAI_COMPATIBLE_PROVIDER_ALIASES:
+                        return self._resolve_openai_compatible_with_settings(
+                            provider, settings, allow_fallback=effective_fallback
+                        )
+                    api_key = _extract_secret(getattr(settings, "llm_api_key", ""))
                     if not api_key:
+                        if not effective_fallback:
+                            raise AdapterConfigurationError(
+                                "LLM provider API key is not configured and fallback is disabled."
+                            )
                         return (
                             MockCampaignExplanationAdapter(),
                             "LLM provider API key is not configured; using deterministic_mock fallback.",
                         )
                     if provider not in self._factories:
+                        if not effective_fallback:
+                            raise AdapterConfigurationError(
+                                "Requested LLM provider adapter is unavailable and fallback is disabled."
+                            )
                         return (
                             MockCampaignExplanationAdapter(),
                             "Requested LLM provider adapter is unavailable; using deterministic_mock fallback.",
@@ -256,13 +557,25 @@ class ExplanationAdapterRegistry:
             if name is None or (isinstance(name, str) and not name.strip()):
                 return MockCampaignExplanationAdapter(), None
         if not isinstance(name, str):
+            if not effective_fallback:
+                raise AdapterConfigurationError(
+                    "Requested explanation adapter is unavailable and fallback is disabled."
+                )
             return (
                 MockCampaignExplanationAdapter(),
                 "Requested explanation adapter is unavailable; using deterministic_mock.",
             )
         normalized = name.strip()
+        if normalized in OPENAI_COMPATIBLE_PROVIDER_ALIASES and settings is not None:
+            return self._resolve_openai_compatible_with_settings(
+                normalized, settings, allow_fallback=effective_fallback
+            )
         factory = self._factories.get(normalized)
         if factory is None:
+            if not effective_fallback:
+                raise AdapterConfigurationError(
+                    "Requested explanation adapter is unavailable and fallback is disabled."
+                )
             return (
                 MockCampaignExplanationAdapter(),
                 "Requested explanation adapter is unavailable; using deterministic_mock.",
@@ -274,7 +587,11 @@ class ExplanationAdapterRegistry:
             if not isinstance(adapter_name, str) or not adapter_name.strip() or not callable(generate_fn):
                 raise AdapterPermanentError("Invalid adapter instance.")
             return adapter, None
-        except Exception:
+        except Exception as exc:
+            if not effective_fallback:
+                raise AdapterConfigurationError(
+                    "Requested explanation adapter failed to initialize and fallback is disabled."
+                ) from exc
             return (
                 MockCampaignExplanationAdapter(),
                 "Requested explanation adapter failed to initialize; using deterministic_mock.",

@@ -16,11 +16,22 @@ from pathlib import Path
 from typing import Any
 
 from app.ml.campaign_model import predict_campaigns_from_dataset
-from app.ml.creator_model import DEFAULT_MODEL_PATH, load_creator_model
-from app.ml.feature_engineering import Dataset, load_dataset
+from app.ml.creator_model import (
+    DEFAULT_MODEL_PATH,
+    MODEL_ARTIFACT_CONTRACT_VERSION,
+    load_creator_model,
+)
+from app.ml.feature_engineering import (
+    GENERATOR_DATASET_VERSION,
+    Dataset,
+    CREATOR_FEATURE_SCHEMA_VERSION,
+    creator_feature_schema_fingerprint,
+    load_dataset,
+    load_generator_training_dataset,
+)
 from app.ml.risk_model import FACTOR_WEIGHTS, assess_campaign_risk
 
-EVALUATION_VERSION = "m3.6-model-evaluation-v1"
+EVALUATION_VERSION = "m8-model-evaluation-v1"
 MODEL_STATUS_PRELIMINARY = "PRELIMINARY_NOT_PRODUCTION_READY"
 
 
@@ -142,7 +153,10 @@ def evaluate_creator_model(
     test_preds = holdout.get("test_predictions", [])
 
     y_true = [row.get("actual") for row in test_preds]
-    y_model = [row.get("ridge_predicted") for row in test_preds]
+    y_model = [
+        row.get("selected_predicted") if "selected_predicted" in row else row.get("ridge_predicted")
+        for row in test_preds
+    ]
     y_baseline = [row.get("baseline_predicted") for row in test_preds]
 
     holdout_model_metrics = compute_regression_metrics(y_true, y_model)
@@ -151,8 +165,10 @@ def evaluate_creator_model(
 
     group_cv = evaluation.get("campaign_group_cv")
     group_cv_summary: dict[str, Any] | None = None
+    selected_key = loaded_bundle.get("selected_model_key", "ridge")
     if isinstance(group_cv, Mapping):
-        cv_model = group_cv.get("overall_ridge", {})
+        cv_key = "overall_xgboost" if selected_key == "xgboost" and "overall_xgboost" in group_cv else "overall_ridge"
+        cv_model = group_cv.get(cv_key, {})
         cv_baseline = group_cv.get("overall_baseline", {})
         group_cv_summary = {
             "n_splits": group_cv.get("n_splits"),
@@ -160,10 +176,18 @@ def evaluate_creator_model(
             "model": cv_model,
             "comparison_vs_baseline": compare_against_baseline(cv_model, cv_baseline),
         }
+        if "overall_ridge" in group_cv:
+            group_cv_summary["ridge"] = group_cv.get("overall_ridge")
+        if "overall_xgboost" in group_cv:
+            group_cv_summary["xgboost"] = group_cv.get("overall_xgboost")
 
     is_synthetic = bool(evaluation.get("is_synthetic", False))
     return {
         "model_version": loaded_bundle.get("model_version"),
+        "artifact_contract_version": loaded_bundle.get("artifact_contract_version"),
+        "feature_schema_version": loaded_bundle.get("feature_schema_version"),
+        "feature_schema_fingerprint": loaded_bundle.get("feature_schema_fingerprint"),
+        "training_provenance": loaded_bundle.get("training_provenance"),
         "algorithm": loaded_bundle.get("algorithm"),
         "baseline_algorithm": loaded_bundle.get("baseline_algorithm"),
         "target_name": loaded_bundle.get("target_name"),
@@ -177,7 +201,7 @@ def evaluate_creator_model(
             "encoded_features": evaluation.get("n_features_encoded"),
         },
         "holdout": {
-            "train_metrics": holdout.get("ridge_train"),
+            "train_metrics": holdout.get("selected_train", holdout.get("ridge_train")),
             "baseline_train_metrics": holdout.get("baseline_train"),
             "test_metrics": holdout_model_metrics,
             "baseline_test_metrics": holdout_baseline_metrics,
@@ -185,6 +209,12 @@ def evaluate_creator_model(
             "test_predictions": test_preds,
         },
         "campaign_group_cv": group_cv_summary,
+        "model_comparison": evaluation.get("model_comparison"),
+        "uncertainty": loaded_bundle.get("uncertainty") or evaluation.get("uncertainty"),
+        "split_strategy": evaluation.get("split_strategy"),
+        "residual_diagnostics": evaluation.get("residual_diagnostics"),
+        "feature_importance": evaluation.get("feature_importance"),
+        "dataset_version": evaluation.get("dataset_version"),
     }
 
 
@@ -238,8 +268,13 @@ def evaluate_campaign_predictions(
     predictions: Sequence[Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Score M3.4 pre-outcome campaign predictions against separately loaded actuals."""
-    loaded_dataset = load_dataset() if dataset is None else dataset
     loaded_bundle = load_creator_model(model_path) if bundle is None else bundle
+    if dataset is not None:
+        loaded_dataset = dataset
+    elif loaded_bundle.get("evaluation", {}).get("dataset_version") == GENERATOR_DATASET_VERSION:
+        loaded_dataset = load_generator_training_dataset()
+    else:
+        loaded_dataset = load_dataset()
     campaign_predictions = (
         list(predictions)
         if predictions is not None
@@ -408,8 +443,13 @@ def generate_evaluation_report(
     model_path: str | Path = DEFAULT_MODEL_PATH,
 ) -> dict[str, Any]:
     """Build a structured M3.6 evaluation report covering M3.3, M3.4, and M3.5."""
-    loaded_dataset = load_dataset() if dataset is None else dataset
     loaded_bundle = load_creator_model(model_path) if bundle is None else bundle
+    if dataset is not None:
+        loaded_dataset = dataset
+    elif loaded_bundle.get("evaluation", {}).get("dataset_version") == GENERATOR_DATASET_VERSION:
+        loaded_dataset = load_generator_training_dataset()
+    else:
+        loaded_dataset = load_dataset()
 
     predictions = predict_campaigns_from_dataset(loaded_dataset, bundle=loaded_bundle)
     ceilings_by_id = {
@@ -435,6 +475,10 @@ def generate_evaluation_report(
     )
     return {
         "evaluation_version": EVALUATION_VERSION,
+        "artifact_contract_version": MODEL_ARTIFACT_CONTRACT_VERSION,
+        "feature_schema_version": CREATOR_FEATURE_SCHEMA_VERSION,
+        "feature_schema_fingerprint": creator_feature_schema_fingerprint(),
+        "training_provenance": loaded_bundle.get("training_provenance"),
         "dataset_version": loaded_dataset.get("metadata", {}).get("dataset_version"),
         "data_mode": "synthetic" if is_synthetic else "real",
         "is_synthetic": is_synthetic,
@@ -459,8 +503,11 @@ def generate_evaluation_report(
         "risk_assessment_summary": risk_summary,
         "limitations": [
             "Synthetic-data evaluation only; metrics do not represent real-world model accuracy.",
-            "Very small sample size (8 creator rows, 2 campaigns) cannot support reliable R² or error estimates.",
-            "M3.3 has 86 encoded features fit on 6 training rows; training metrics indicate interpolation.",
+            (
+                f"Creator holdout uses {creator_eval['sample_sizes']['test']} rows from "
+                f"{creator_eval['sample_sizes']['total']} examples and "
+                f"{creator_eval['sample_sizes']['encoded_features']} encoded features."
+            ),
             "Campaign-level evaluation overlaps with creators seen during M3.3 training.",
             "M3.5 risk thresholds are uncalibrated preliminary heuristics, not learned from historical losses.",
             "Model status is PRELIMINARY_NOT_PRODUCTION_READY until retrained and evaluated on real data.",

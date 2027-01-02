@@ -3,6 +3,7 @@
 from app.ml.creator_model import (
     DEFAULT_METADATA_PATH,
     DEFAULT_MODEL_PATH,
+    load_creator_model,
     save_creator_model,
     train_creator_model,
 )
@@ -10,8 +11,13 @@ from app.ml.creator_model import (
 
 def main() -> None:
     if DEFAULT_MODEL_PATH.is_file():
-        print(f"Model artifact is present: {DEFAULT_MODEL_PATH.name}")
-        return
+        try:
+            load_creator_model(DEFAULT_MODEL_PATH, DEFAULT_METADATA_PATH)
+        except Exception as exc:
+            print(f"Existing model artifact is stale or incompatible ({type(exc).__name__}); regenerating.")
+        else:
+            print(f"Model artifact is current: {DEFAULT_MODEL_PATH.name}")
+            return
 
     bundle = train_creator_model()
     model_path, metadata_path = save_creator_model(
